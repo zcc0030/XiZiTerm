@@ -74,6 +74,7 @@ export interface SyncStatusInfo {
   state: SyncRuntimeState;
   lastError: string | null;
   hasToken: boolean;
+  stateSeq?: number;
 }
 
 export interface SyncRunResult {

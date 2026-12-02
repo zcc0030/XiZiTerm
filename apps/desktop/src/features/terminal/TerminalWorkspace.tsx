@@ -32,7 +32,7 @@ const MAX_SFTP_HEIGHT = 800;
 const RIGHT_PANEL_WIDTH_KEY = 'xiziterm.rightPanelWidth';
 const LEGACY_RIGHT_PANEL_WIDTH_KEY = 'nexusterm.rightPanelWidth';
 const DEFAULT_RIGHT_PANEL_WIDTH = 310;
-const MIN_RIGHT_PANEL_WIDTH = 240;
+const MIN_RIGHT_PANEL_WIDTH = 256;
 const MAX_RIGHT_PANEL_WIDTH = 600;
 
 function loadSavedNumber(

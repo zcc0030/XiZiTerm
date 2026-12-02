@@ -18,6 +18,7 @@ interface VaultStoreState {
   loading: boolean;
   status: VaultStatus | null;
   syncStatus: SyncStatusInfo | null;
+  syncStateSeq: number;
   groups: HostGroup[];
   hosts: HostConfig[];
   snippets: Snippet[];
@@ -74,6 +75,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   loading: true,
   status: null,
   syncStatus: null,
+  syncStateSeq: 0,
   groups: [],
   hosts: [],
   snippets: [],
@@ -98,17 +100,43 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   loadSyncStatus: async () => {
     const res = await window.xiziterm.sync.getStatus();
     if (res.ok && res.data) {
-      set({ syncStatus: res.data });
+      get().setSyncStatus(res.data);
     }
   },
 
-  setSyncStatus: (syncStatus) => set({ syncStatus }),
+  setSyncStatus: (incoming) => {
+    if (!incoming) {
+      set({ syncStatus: null, syncStateSeq: 0 });
+      return;
+    }
+    const prev = get().syncStatus;
+    const prevSeq = get().syncStateSeq;
+    if (
+      typeof incoming.stateSeq === 'number' &&
+      incoming.stateSeq < prevSeq
+    ) {
+      return;
+    }
+    set({
+      syncStatus: incoming,
+      syncStateSeq:
+        typeof incoming.stateSeq === 'number' ? incoming.stateSeq : prevSeq,
+    });
+    if (
+      prev &&
+      prev.state === 'syncing' &&
+      incoming.state === 'synced' &&
+      incoming.lastServerSeq !== prev.lastServerSeq
+    ) {
+      void get().refreshData();
+    }
+  },
 
   initializeVault: async (masterPassword) => {
     const res = await window.xiziterm.vault.initialize(masterPassword);
     if (res.ok && res.data) {
       const status = await window.xiziterm.vault.getStatus();
-      set({ status, ...applyVaultData(res.data) });
+      set({ status, syncStateSeq: 0, ...applyVaultData(res.data) });
       void get().loadSyncStatus();
       return { ok: true };
     }
@@ -143,6 +171,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     set({
       status,
       syncStatus: null,
+      syncStateSeq: 0,
       groups: [],
       hosts: [],
       snippets: [],

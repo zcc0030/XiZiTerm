@@ -93,6 +93,7 @@ struct SyncRuntimeInner {
     state: String,
     last_error: Option<String>,
     cached_secret: Option<StoredSyncSecret>,
+    state_seq: u64,
 }
 
 #[derive(Clone)]
@@ -106,7 +107,9 @@ pub struct SyncService {
 impl SyncService {
     pub fn new() -> Self {
         let http = Client::builder()
-            .user_agent("XiZiTerm/0.2.0")
+            .user_agent(concat!("XiZiTerm/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(6))
+            .pool_idle_timeout(Duration::from_secs(30))
             .build()
             .unwrap_or_default();
 
@@ -116,6 +119,7 @@ impl SyncService {
                 state: "idle".to_string(),
                 last_error: None,
                 cached_secret: None,
+                state_seq: 1,
             })),
             sync_lock: Arc::new(Mutex::new(())),
             debounce_gen: Arc::new(AtomicU64::new(0)),
@@ -186,9 +190,22 @@ impl SyncService {
     }
 
     pub async fn get_status(&self, vault: &VaultService) -> SyncStatusInfo {
-        let meta = vault.get_meta().await;
-        let sync = meta.as_ref().map(|m| &m.sync);
         let secret = self.load_secret(vault).await;
+
+        let (meta, pending_count, state, last_error, state_seq) = loop {
+            let (st, err, seq_before) = {
+                let rt = self.runtime.read().await;
+                (rt.state.clone(), rt.last_error.clone(), rt.state_seq)
+            };
+            let m = vault.get_meta().await;
+            let pending = vault.get_pending_count().await;
+            let seq_after = self.runtime.read().await.state_seq;
+            if seq_before == seq_after {
+                break (m, pending, st, err, seq_before);
+            }
+        };
+
+        let sync = meta.as_ref().map(|m| &m.sync);
         let provider = sync
             .and_then(|s| s.provider.clone())
             .unwrap_or_else(|| "self-hosted".to_string());
@@ -199,7 +216,6 @@ impl SyncService {
             matches!(secret, Some(StoredSyncSecret::Webdav { ref password }) if !password.is_empty())
         };
 
-        let rt = self.runtime.read().await;
         SyncStatusInfo {
             enabled: sync.map(|s| s.enabled).unwrap_or(false),
             provider,
@@ -213,10 +229,11 @@ impl SyncService {
             last_synced_at: sync.and_then(|s| s.last_synced_at),
             auto_sync_on_unlock: sync.and_then(|s| s.auto_sync_on_unlock).unwrap_or(true),
             auto_push_on_change: sync.and_then(|s| s.auto_push_on_change).unwrap_or(true),
-            pending_count: vault.get_pending_count().await,
-            state: rt.state.clone(),
-            last_error: rt.last_error.clone(),
+            pending_count,
+            state,
+            last_error,
             has_token,
+            state_seq,
         }
     }
 
@@ -232,6 +249,7 @@ impl SyncService {
     }
 
     pub async fn on_vault_unlocked(&self, app: &AppHandle, vault: &VaultService) {
+        self.emit_state(app, vault, false).await;
         let meta = vault.get_meta().await;
         if meta
             .as_ref()
@@ -241,10 +259,9 @@ impl SyncService {
             let app_clone = app.clone();
             let vault_clone = vault.clone();
             tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(120)).await;
                 let _ = sync_clone.sync_now(&app_clone, &vault_clone, false).await;
             });
-        } else {
-            self.emit_state(app, vault, false).await;
         }
     }
 
@@ -253,6 +270,7 @@ impl SyncService {
         let mut rt = self.runtime.write().await;
         rt.state = "idle".to_string();
         rt.last_error = None;
+        rt.state_seq += 1;
     }
 
     pub async fn test_server(&self, server_url: &str) -> Result<ServerHealthInfo, String> {
@@ -618,6 +636,7 @@ impl SyncService {
                 let mut rt = self.runtime.write().await;
                 rt.state = "synced".to_string();
                 rt.last_error = None;
+                rt.state_seq += 1;
             }
             self.emit_state(app, vault, true).await;
             return vault.get_active_data().await;
@@ -687,6 +706,7 @@ impl SyncService {
                 ..Default::default()
             })
             .await?;
+        self.runtime.write().await.state_seq += 1;
         self.emit_state(app, vault, false).await;
         Ok(self.get_status(vault).await)
     }
@@ -734,6 +754,7 @@ impl SyncService {
             let mut rt = self.runtime.write().await;
             rt.state = "idle".to_string();
             rt.last_error = None;
+            rt.state_seq += 1;
         }
         self.emit_state(app, vault, false).await;
         Ok(self.get_status(vault).await)
@@ -765,6 +786,7 @@ impl SyncService {
             let mut rt = self.runtime.write().await;
             rt.state = "syncing".to_string();
             rt.last_error = None;
+            rt.state_seq += 1;
         }
         self.emit_state(app, vault, false).await;
 
@@ -780,6 +802,7 @@ impl SyncService {
                     let mut rt = self.runtime.write().await;
                     rt.state = "synced".to_string();
                     rt.last_error = None;
+                    rt.state_seq += 1;
                 }
                 self.emit_state(
                     app,
@@ -794,6 +817,7 @@ impl SyncService {
                     let mut rt = self.runtime.write().await;
                     rt.state = "error".to_string();
                     rt.last_error = Some(err_msg.clone());
+                    rt.state_seq += 1;
                 }
                 self.emit_state(app, vault, false).await;
                 Err(err_msg)

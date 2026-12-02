@@ -40,6 +40,7 @@ export function App() {
   const status = useVaultStore((s) => s.status);
   const syncStatus = useVaultStore((s) => s.syncStatus);
   const loadStatus = useVaultStore((s) => s.loadStatus);
+  const loadSyncStatus = useVaultStore((s) => s.loadSyncStatus);
   const setSyncStatus = useVaultStore((s) => s.setSyncStatus);
   const refreshData = useVaultStore((s) => s.refreshData);
 
@@ -75,6 +76,14 @@ export function App() {
     });
     return off;
   }, [setSyncStatus, refreshData]);
+
+  React.useEffect(() => {
+    if (syncStatus?.state !== 'syncing') return;
+    const timer = window.setInterval(() => {
+      void loadSyncStatus();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [syncStatus?.state, loadSyncStatus]);
 
   const handleSidebarResizeStart = (e: React.MouseEvent) => {
     e.preventDefault();

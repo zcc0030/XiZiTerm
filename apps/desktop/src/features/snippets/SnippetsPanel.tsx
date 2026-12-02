@@ -175,33 +175,33 @@ export function SnippetsPanel({
   return (
     <aside className="flex h-full w-full flex-col overflow-hidden border-l border-theme-border bg-theme-sidebar">
       {/* Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-theme-border bg-theme-elevated/55 px-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-theme-border bg-theme-elevated/55 px-3">
+        <div className="flex min-w-0 items-center gap-1.5">
           <Code2 className="h-3.5 w-3.5 shrink-0 text-theme-accent" />
           <span className="truncate text-xs font-semibold text-theme-primary">
             快捷命令 (Snippets)
           </span>
-          <span className="rounded bg-theme-elevated px-1.5 py-0.5 font-mono text-[10px] text-theme-muted">
+          <span className="shrink-0 rounded bg-theme-elevated px-1.5 py-0.5 font-mono text-[10px] text-theme-muted">
             {snippets.length}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <Button
             size="sm"
             onClick={() => {
               setEditingSnippet(null);
               setFormOpen(true);
             }}
-            className="h-6 px-2 text-[11px]"
+            className="h-6 shrink-0 whitespace-nowrap px-2 text-[11px]"
           >
-            <Plus className="h-3 w-3" />
+            <Plus className="h-3 w-3 shrink-0" />
             新建
           </Button>
           <button
             type="button"
             onClick={onClose}
             title="收起快捷命令面板"
-            className="rounded p-1 text-theme-muted hover:bg-theme-hover hover:text-theme-primary"
+            className="shrink-0 rounded p-1 text-theme-muted hover:bg-theme-hover hover:text-theme-primary"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -387,10 +387,10 @@ export function SnippetsPanel({
                         ? `仅输入到 ${hostName}（不按回车，方便继续修改参数）`
                         : '当前终端未连接'
                     }
-                    className="flex flex-1 items-center justify-center gap-1 rounded border border-theme-border bg-theme-elevated px-2 py-1 text-[11px] font-medium text-theme-primary transition-colors hover:border-theme-accent/55 hover:text-theme-accent disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex h-7 min-w-0 flex-auto items-center justify-center gap-1 whitespace-nowrap rounded border border-theme-border bg-theme-elevated px-1.5 text-[11px] font-medium text-theme-primary transition-colors hover:border-theme-accent/55 hover:text-theme-accent disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <CornerDownRight className="h-3 w-3 text-theme-accent" />
-                    仅输入不回车
+                    <CornerDownRight className="h-3 w-3 shrink-0 text-theme-accent" />
+                    <span className="truncate">仅输入不回车</span>
                   </button>
                   <button
                     type="button"
@@ -401,10 +401,10 @@ export function SnippetsPanel({
                         ? `输入并立即在 ${hostName} 执行`
                         : '当前终端未连接'
                     }
-                    className="flex flex-1 items-center justify-center gap-1 rounded border border-theme-online/45 bg-theme-online-soft px-2 py-1 text-[11px] font-medium text-theme-online transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex h-7 min-w-0 flex-auto items-center justify-center gap-1 whitespace-nowrap rounded border border-theme-online/45 bg-theme-online-soft px-1.5 text-[11px] font-medium text-theme-online transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <Play className="h-3 w-3" />
-                    输入并执行
+                    <Play className="h-3 w-3 shrink-0" />
+                    <span className="truncate">输入并执行</span>
                   </button>
                 </div>
               </div>
@@ -414,11 +414,13 @@ export function SnippetsPanel({
       </div>
 
       {/* Target Footer Hint */}
-      <div className="shrink-0 border-t border-theme-border bg-theme-elevated/55 px-3 py-1.5 text-[10px] text-theme-muted">
-        当前目标终端：
-        <span className="ml-1 font-mono text-theme-primary">{hostName}</span>
+      <div className="flex shrink-0 items-center truncate border-t border-theme-border bg-theme-elevated/55 px-3 py-1.5 text-[10px] text-theme-muted">
+        <span className="shrink-0">当前目标终端：</span>
+        <span className="ml-1 truncate font-mono text-theme-primary">
+          {hostName}
+        </span>
         {!canSend && (
-          <span className="ml-1.5 text-theme-warn">(未连接)</span>
+          <span className="ml-1.5 shrink-0 text-theme-warn">(未连接)</span>
         )}
       </div>
 

@@ -616,6 +616,7 @@ pub struct SyncStatusInfo {
     pub state: String,
     pub last_error: Option<String>,
     pub has_token: bool,
+    pub state_seq: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
