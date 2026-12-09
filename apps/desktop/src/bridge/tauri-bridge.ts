@@ -44,11 +44,24 @@ function subscribeEvent<T>(
 const tauriApi: XiZiTermApi = {
   vault: {
     getStatus: () => invoke('vault_status'),
-    initialize: (masterPassword) =>
-      invoke('vault_init', { masterPassword }),
-    unlock: (masterPassword) =>
-      invoke('vault_unlock', { masterPassword }),
+    initialize: (masterPassword, accountName) =>
+      invoke('vault_init', {
+        masterPassword,
+        accountName: accountName ?? null,
+      }),
+    unlock: (masterPassword, accountId) =>
+      invoke('vault_unlock', {
+        masterPassword,
+        accountId: accountId ?? null,
+      }),
     lock: () => invoke('vault_lock'),
+    logout: () => invoke('vault_logout'),
+    selectAccount: (accountId) =>
+      invoke('vault_select_account', { accountId: accountId ?? null }),
+    renameAccount: (accountId, newName) =>
+      invoke('vault_rename_account', { accountId, newName }),
+    deleteAccount: (accountId) =>
+      invoke('vault_delete_account', { accountId }),
     getData: () => invoke('vault_get_data'),
     saveGroup: (input) => invoke('vault_save_group', { input }),
     deleteGroup: (groupId) => invoke('vault_delete_group', { groupId }),

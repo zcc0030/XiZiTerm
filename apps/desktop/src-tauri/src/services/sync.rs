@@ -164,7 +164,8 @@ impl SyncService {
                 return Some(s.clone());
             }
         }
-        let loaded = load_sync_secret(vault.vault_dir()).await;
+        let active_dir = vault.active_vault_dir().await;
+        let loaded = load_sync_secret(&active_dir).await;
         if let Some(ref s) = loaded {
             self.runtime.write().await.cached_secret = Some(s.clone());
         }
@@ -172,14 +173,16 @@ impl SyncService {
     }
 
     async fn save_secret(&self, vault: &VaultService, secret: StoredSyncSecret) -> Result<(), String> {
-        save_sync_secret(vault.vault_dir(), &secret).await?;
+        let active_dir = vault.active_vault_dir().await;
+        save_sync_secret(&active_dir, &secret).await?;
         self.runtime.write().await.cached_secret = Some(secret);
         Ok(())
     }
 
     async fn clear_secret(&self, vault: &VaultService) {
         self.runtime.write().await.cached_secret = None;
-        clear_sync_secret(vault.vault_dir()).await;
+        let active_dir = vault.active_vault_dir().await;
+        clear_sync_secret(&active_dir).await;
     }
 
     pub async fn get_token(&self, vault: &VaultService) -> Option<String> {
@@ -270,6 +273,7 @@ impl SyncService {
         let mut rt = self.runtime.write().await;
         rt.state = "idle".to_string();
         rt.last_error = None;
+        rt.cached_secret = None;
         rt.state_seq += 1;
     }
 
@@ -580,6 +584,10 @@ impl SyncService {
         vault: &VaultService,
         payload: SyncRestorePayload,
     ) -> Result<VaultData, String> {
+        vault
+            .precheck_explicit_account_name(payload.account_name.as_deref())
+            .await?;
+
         let provider = payload
             .provider
             .unwrap_or_else(|| "self-hosted".to_string());
@@ -615,8 +623,10 @@ impl SyncService {
                 ));
             };
 
-            vault
+            self.on_vault_locked().await;
+            let created_id = vault
                 .initialize_from_remote(RemoteInitParams {
+                    account_name: payload.account_name.clone(),
                     master_password: payload.master_password,
                     kdf: bundle.kdf,
                     key_check: bundle.key_check,
@@ -627,10 +637,20 @@ impl SyncService {
                 })
                 .await?;
 
-            self.save_secret(vault, StoredSyncSecret::Webdav { password })
-                .await?;
-            vault.merge_snapshot_envelopes(&bundle.items).await?;
-            vault.mark_snapshot_uploaded(bundle.revision, etag).await?;
+            let finalize_res: Result<(), String> = async {
+                self.save_secret(vault, StoredSyncSecret::Webdav { password })
+                    .await?;
+                vault.merge_snapshot_envelopes(&bundle.items).await?;
+                vault.mark_snapshot_uploaded(bundle.revision, etag).await?;
+                Ok(())
+            }
+            .await;
+
+            if let Err(err) = finalize_res {
+                self.clear_secret(vault).await;
+                let _ = vault.delete_account(&created_id).await;
+                return Err(err);
+            }
 
             {
                 let mut rt = self.runtime.write().await;
@@ -675,8 +695,10 @@ impl SyncService {
             (auth.token, auth.username, auth.kdf, auth.key_check)
         };
 
-        vault
+        self.on_vault_locked().await;
+        let created_id = vault
             .initialize_from_remote(RemoteInitParams {
+                account_name: payload.account_name,
                 master_password: payload.master_password,
                 kdf,
                 key_check,
@@ -687,9 +709,20 @@ impl SyncService {
             })
             .await?;
 
-        self.save_secret(vault, StoredSyncSecret::SelfHosted { token })
-            .await?;
-        self.sync_now(app, vault, true).await?;
+        let finalize_res: Result<(), String> = async {
+            self.save_secret(vault, StoredSyncSecret::SelfHosted { token })
+                .await?;
+            self.sync_now(app, vault, true).await?;
+            Ok(())
+        }
+        .await;
+
+        if let Err(err) = finalize_res {
+            self.clear_secret(vault).await;
+            let _ = vault.delete_account(&created_id).await;
+            return Err(err);
+        }
+
         vault.get_active_data().await
     }
 

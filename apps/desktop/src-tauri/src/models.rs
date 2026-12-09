@@ -335,12 +335,31 @@ pub struct VaultData {
     pub preferences: UserPreferences,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultAccountInfo {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_used_at: i64,
+    pub sync_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_target: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultStatus {
     pub initialized: bool,
     pub unlocked: bool,
     pub vault_dir: String,
+    pub active_account_id: Option<String>,
+    pub active_account_name: Option<String>,
+    pub accounts: Vec<VaultAccountInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -700,6 +719,7 @@ pub struct WebDavVaultBundle {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncRestorePayload {
+    pub account_name: Option<String>,
     pub provider: Option<String>,
     pub server_url: String,
     pub mode: String,

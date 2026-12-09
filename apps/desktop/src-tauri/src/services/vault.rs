@@ -1,5 +1,5 @@
 use chrono::Local;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use zeroize::Zeroize;
 use crate::models::{
     CipherPayload, EncryptedEnvelope, HostConfig, HostGroup, HostGroupInput, HostInput, KdfParams,
     PreferencesPatch, Snippet, SnippetInput, SyncConfigMeta, SyncPushAcceptedItem, UserPreferences,
-    VaultData, VaultItemsDisk, VaultMeta, VaultStatus,
+    VaultAccountInfo, VaultData, VaultItemsDisk, VaultMeta, VaultStatus,
 };
 use crate::services::crypto::{
     create_default_kdf_params, create_key_check, decrypt_vault_item, derive_master_key,
@@ -63,7 +63,87 @@ fn resolve_app_data_root() -> PathBuf {
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultAccountEntryDisk {
+    pub id: String,
+    pub name: String,
+    pub rel_dir: String,
+    pub created_at: i64,
+    pub last_used_at: i64,
+    #[serde(default)]
+    pub sync_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_target: Option<String>,
+}
+
+impl VaultAccountEntryDisk {
+    fn to_public_info(&self) -> VaultAccountInfo {
+        VaultAccountInfo {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            created_at: self.created_at,
+            last_used_at: self.last_used_at,
+            sync_enabled: self.sync_enabled,
+            sync_provider: self.sync_provider.clone(),
+            sync_username: self.sync_username.clone(),
+            sync_target: self.sync_target.clone(),
+        }
+    }
+
+    fn apply_sync_meta(&mut self, sync: &SyncConfigMeta) {
+        self.sync_enabled = sync.enabled;
+        if sync.enabled {
+            let provider = sync
+                .provider
+                .clone()
+                .unwrap_or_else(|| "self-hosted".to_string());
+            self.sync_provider = Some(provider.clone());
+            self.sync_username = if sync.username.trim().is_empty() {
+                None
+            } else {
+                Some(sync.username.trim().to_string())
+            };
+            self.sync_target = if provider == "webdav" {
+                let dir = sync.webdav_remote_dir.as_deref().unwrap_or("/XiZiTerm");
+                Some(format!("{} ({dir})", sync.server_url))
+            } else if !sync.server_url.is_empty() {
+                Some(sync.server_url.clone())
+            } else {
+                None
+            };
+        } else {
+            self.sync_provider = None;
+            self.sync_username = None;
+            self.sync_target = None;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultAccountsRegistryDisk {
+    pub version: u32,
+    pub active_account_id: Option<String>,
+    pub accounts: Vec<VaultAccountEntryDisk>,
+}
+
+impl Default for VaultAccountsRegistryDisk {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            active_account_id: None,
+            accounts: Vec::new(),
+        }
+    }
+}
+
 struct VaultInner {
+    registry: Option<VaultAccountsRegistryDisk>,
     master_key: Option<[u8; 32]>,
     meta: Option<VaultMeta>,
     envelopes: HashMap<String, EncryptedEnvelope>,
@@ -76,7 +156,7 @@ struct VaultInner {
 
 #[derive(Clone)]
 pub struct VaultService {
-    vault_dir: PathBuf,
+    app_root_dir: PathBuf,
     inner: Arc<RwLock<VaultInner>>,
     mutation_notify: Arc<Notify>,
 }
@@ -93,6 +173,7 @@ pub struct SnapshotUploadPayload {
 }
 
 pub struct RemoteInitParams {
+    pub account_name: Option<String>,
     pub master_password: String,
     pub kdf: KdfParams,
     pub key_check: CipherPayload,
@@ -134,10 +215,14 @@ impl Default for SyncMetaPatch {
 
 impl VaultService {
     pub fn new() -> Self {
-        let vault_dir = resolve_app_data_root().join("XiZiTerm").join("vault");
+        Self::new_with_root(resolve_app_data_root().join("XiZiTerm"))
+    }
+
+    pub fn new_with_root(app_root_dir: PathBuf) -> Self {
         Self {
-            vault_dir,
+            app_root_dir,
             inner: Arc::new(RwLock::new(VaultInner {
+                registry: None,
                 master_key: None,
                 meta: None,
                 envelopes: HashMap::new(),
@@ -151,16 +236,37 @@ impl VaultService {
         }
     }
 
-    pub fn vault_dir(&self) -> &Path {
-        &self.vault_dir
+    fn registry_path(&self) -> PathBuf {
+        self.app_root_dir.join("accounts.json")
     }
 
-    fn meta_path(&self) -> PathBuf {
-        self.vault_dir.join("vault.meta.json")
+    fn legacy_vault_dir(&self) -> PathBuf {
+        self.app_root_dir.join("vault")
     }
 
-    fn items_path(&self) -> PathBuf {
-        self.vault_dir.join("vault.items.enc.json")
+    fn account_dir_for_rel(&self, rel_dir: &str) -> PathBuf {
+        self.app_root_dir.join(rel_dir)
+    }
+
+    pub async fn active_vault_dir(&self) -> PathBuf {
+        self.ensure_registry_loaded().await;
+        let guard = self.inner.read().await;
+        if let Some(ref reg) = guard.registry {
+            if let Some(ref active_id) = reg.active_account_id {
+                if let Some(acc) = reg.accounts.iter().find(|a| &a.id == active_id) {
+                    return self.account_dir_for_rel(&acc.rel_dir);
+                }
+            }
+        }
+        self.legacy_vault_dir()
+    }
+
+    async fn active_meta_path(&self) -> PathBuf {
+        self.active_vault_dir().await.join("vault.meta.json")
+    }
+
+    async fn active_items_path(&self) -> PathBuf {
+        self.active_vault_dir().await.join("vault.items.enc.json")
     }
 
     pub fn mutation_notifier(&self) -> Arc<Notify> {
@@ -180,7 +286,15 @@ impl VaultService {
             guard.migration_checked = true;
         }
 
-        if file_exists(&self.meta_path()).await {
+        let legacy_vault = self.legacy_vault_dir();
+        if file_exists(&self.registry_path()).await
+            || file_exists(&legacy_vault.join("vault.meta.json")).await
+        {
+            return;
+        }
+
+        let default_app_root = resolve_app_data_root().join("XiZiTerm");
+        if self.app_root_dir != default_app_root {
             return;
         }
 
@@ -193,13 +307,13 @@ impl VaultService {
             root.join("NexusTerm").join("vault"),
         ];
 
-        for legacy_dir in candidates {
-            let legacy_meta = legacy_dir.join("vault.meta.json");
-            if file_exists(&legacy_meta).await {
-                if tokio::fs::create_dir_all(&self.vault_dir).await.is_ok() {
+        for old_dir in candidates {
+            let old_meta = old_dir.join("vault.meta.json");
+            if file_exists(&old_meta).await {
+                if tokio::fs::create_dir_all(&legacy_vault).await.is_ok() {
                     for filename in ["vault.meta.json", "vault.items.enc.json"] {
-                        let src = legacy_dir.join(filename);
-                        let dst = self.vault_dir.join(filename);
+                        let src = old_dir.join(filename);
+                        let dst = legacy_vault.join(filename);
                         if file_exists(&src).await {
                             let _ = tokio::fs::copy(&src, &dst).await;
                         }
@@ -210,14 +324,178 @@ impl VaultService {
         }
     }
 
+    async fn ensure_registry_loaded(&self) {
+        self.ensure_legacy_vault_migrated().await;
+
+        {
+            let guard = self.inner.read().await;
+            if guard.registry.is_some() {
+                return;
+            }
+        }
+
+        let reg_path = self.registry_path();
+        if let Ok(Some(mut disk_reg)) = read_json_file::<VaultAccountsRegistryDisk>(&reg_path).await
+        {
+            let mut valid_accounts = Vec::with_capacity(disk_reg.accounts.len());
+            let mut dirty = false;
+
+            for mut entry in disk_reg.accounts {
+                let meta_file = self
+                    .account_dir_for_rel(&entry.rel_dir)
+                    .join("vault.meta.json");
+                if file_exists(&meta_file).await {
+                    if let Ok(Some(m)) = read_json_file::<VaultMeta>(&meta_file).await {
+                        entry.apply_sync_meta(&m.sync);
+                    }
+                    valid_accounts.push(entry);
+                } else {
+                    dirty = true;
+                }
+            }
+
+            if let Some(ref aid) = disk_reg.active_account_id {
+                if !valid_accounts.iter().any(|a| &a.id == aid) {
+                    disk_reg.active_account_id = None;
+                    dirty = true;
+                }
+            }
+
+            disk_reg.accounts = valid_accounts;
+            if dirty {
+                let _ = atomic_write_json(&reg_path, &disk_reg).await;
+            }
+
+            let mut guard = self.inner.write().await;
+            if guard.registry.is_none() {
+                guard.registry = Some(disk_reg);
+            }
+            return;
+        }
+
+        // No accounts.json yet: check if a v0.2.1 single-account vault exists in `vault/`
+        let legacy_meta_path = self.legacy_vault_dir().join("vault.meta.json");
+        if file_exists(&legacy_meta_path).await {
+            if let Ok(Some(meta)) = read_json_file::<VaultMeta>(&legacy_meta_path).await {
+                let initial_name = if meta.sync.enabled && !meta.sync.username.trim().is_empty() {
+                    meta.sync.username.trim().to_string()
+                } else {
+                    "默认账户".to_string()
+                };
+                let mut entry = VaultAccountEntryDisk {
+                    id: "default".to_string(),
+                    name: initial_name,
+                    rel_dir: "vault".to_string(),
+                    created_at: meta.created_at,
+                    last_used_at: now_ms(),
+                    sync_enabled: false,
+                    sync_provider: None,
+                    sync_username: None,
+                    sync_target: None,
+                };
+                entry.apply_sync_meta(&meta.sync);
+
+                let migrated_reg = VaultAccountsRegistryDisk {
+                    version: 1,
+                    active_account_id: Some("default".to_string()),
+                    accounts: vec![entry],
+                };
+                let _ = atomic_write_json(&reg_path, &migrated_reg).await;
+
+                let mut guard = self.inner.write().await;
+                if guard.registry.is_none() {
+                    guard.registry = Some(migrated_reg);
+                }
+                return;
+            }
+        }
+
+        let mut guard = self.inner.write().await;
+        if guard.registry.is_none() {
+            guard.registry = Some(VaultAccountsRegistryDisk::default());
+        }
+    }
+
+    fn validate_or_resolve_name(
+        existing: &[VaultAccountEntryDisk],
+        explicit_name: Option<&str>,
+        fallback_name: &str,
+        ignore_id: Option<&str>,
+    ) -> Result<String, String> {
+        let is_taken = |candidate: &str| -> bool {
+            let lower = candidate.to_lowercase();
+            existing.iter().any(|a| {
+                Some(a.id.as_str()) != ignore_id && a.name.trim().to_lowercase() == lower
+            })
+        };
+
+        if let Some(raw) = explicit_name.map(str::trim).filter(|s| !s.is_empty()) {
+            let count = raw.chars().count();
+            if count > 40 {
+                return Err("账户名称请控制在 40 个字符以内".to_string());
+            }
+            if is_taken(raw) {
+                return Err(format!(
+                    "本机已存在同名账户「{raw}」，请使用其他账户名称加以区分"
+                ));
+            }
+            return Ok(raw.to_string());
+        }
+
+        let base = {
+            let fb = fallback_name.trim();
+            if fb.is_empty() {
+                "默认账户"
+            } else {
+                fb
+            }
+        };
+        if !is_taken(base) {
+            return Ok(base.to_string());
+        }
+        for idx in 2..=99 {
+            let candidate = format!("{base} ({idx})");
+            if !is_taken(&candidate) {
+                return Ok(candidate);
+            }
+        }
+        Ok(format!("{base}-{}", &Uuid::new_v4().to_string()[..6]))
+    }
+
+    pub async fn precheck_explicit_account_name(
+        &self,
+        explicit_name: Option<&str>,
+    ) -> Result<(), String> {
+        self.ensure_registry_loaded().await;
+        if let Some(raw) = explicit_name.map(str::trim).filter(|s| !s.is_empty()) {
+            let guard = self.inner.read().await;
+            let accounts = guard
+                .registry
+                .as_ref()
+                .map(|r| r.accounts.as_slice())
+                .unwrap_or(&[]);
+            Self::validate_or_resolve_name(accounts, Some(raw), raw, None)?;
+        }
+        Ok(())
+    }
+
     pub async fn is_unlocked(&self) -> bool {
         self.inner.read().await.master_key.is_some()
     }
 
     pub async fn get_meta(&self) -> Option<VaultMeta> {
+        let meta_path = self.active_meta_path().await;
         let mut guard = self.inner.write().await;
+        let has_active = guard
+            .registry
+            .as_ref()
+            .and_then(|r| r.active_account_id.as_ref())
+            .is_some();
+        if !has_active {
+            return None;
+        }
         if guard.meta.is_none() {
-            if let Ok(Some(disk_meta)) = read_json_file::<VaultMeta>(&self.meta_path()).await {
+            if let Ok(Some(disk_meta)) = read_json_file::<VaultMeta>(&meta_path).await {
                 guard.meta = Some(disk_meta);
             }
         }
@@ -225,35 +503,83 @@ impl VaultService {
     }
 
     pub async fn get_status(&self) -> VaultStatus {
-        self.ensure_legacy_vault_migrated().await;
-        let initialized = file_exists(&self.meta_path()).await;
+        self.ensure_registry_loaded().await;
+        let active_dir = self.active_vault_dir().await;
+        let meta_path = active_dir.join("vault.meta.json");
+
         let mut guard = self.inner.write().await;
-        if initialized && guard.meta.is_none() {
-            if let Ok(Some(meta)) = read_json_file::<VaultMeta>(&self.meta_path()).await {
+        let reg = guard.registry.clone().unwrap_or_default();
+
+        let mut accounts: Vec<VaultAccountInfo> =
+            reg.accounts.iter().map(|a| a.to_public_info()).collect();
+        accounts.sort_by(|a, b| {
+            b.last_used_at
+                .cmp(&a.last_used_at)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+        });
+
+        let active_account = reg
+            .active_account_id
+            .as_ref()
+            .and_then(|id| reg.accounts.iter().find(|a| &a.id == id));
+        let active_account_id = active_account.map(|a| a.id.clone());
+        let active_account_name = active_account.map(|a| a.name.clone());
+
+        if active_account_id.is_some() && guard.meta.is_none() && file_exists(&meta_path).await {
+            if let Ok(Some(meta)) = read_json_file::<VaultMeta>(&meta_path).await {
                 guard.meta = Some(meta);
             }
+        } else if active_account_id.is_none() {
+            guard.meta = None;
         }
+
         VaultStatus {
-            initialized,
-            unlocked: guard.master_key.is_some(),
-            vault_dir: self.vault_dir.to_string_lossy().to_string(),
+            initialized: !accounts.is_empty(),
+            unlocked: guard.master_key.is_some() && active_account_id.is_some(),
+            vault_dir: active_dir.to_string_lossy().to_string(),
+            active_account_id,
+            active_account_name,
+            accounts,
             device_id: guard.meta.as_ref().map(|m| m.device_id.clone()),
             kdf_algorithm: guard.meta.as_ref().map(|m| m.kdf.algorithm.clone()),
             kdf_iterations: guard.meta.as_ref().map(|m| m.kdf.iterations),
         }
     }
 
-    pub async fn initialize(&self, master_password: String) -> Result<VaultData, String> {
+    pub async fn initialize(
+        &self,
+        master_password: String,
+        account_name: Option<String>,
+    ) -> Result<VaultData, String> {
         if master_password.chars().count() < 6 {
             return Err("主密码长度至少为 6 个字符".to_string());
         }
-        if file_exists(&self.meta_path()).await {
-            return Err("保险库已初始化，请使用主密码解锁".to_string());
-        }
+        self.ensure_registry_loaded().await;
 
-        tokio::fs::create_dir_all(&self.vault_dir)
+        let resolved_name = {
+            let guard = self.inner.read().await;
+            let accounts = guard
+                .registry
+                .as_ref()
+                .map(|r| r.accounts.as_slice())
+                .unwrap_or(&[]);
+            let fallback = if accounts.is_empty() {
+                "默认账户".to_string()
+            } else {
+                format!("本地账户 {}", accounts.len() + 1)
+            };
+            Self::validate_or_resolve_name(accounts, account_name.as_deref(), &fallback, None)?
+        };
+
+        self.lock().await;
+
+        let account_id = Uuid::new_v4().to_string();
+        let rel_dir = format!("accounts/{account_id}");
+        let target_dir = self.account_dir_for_rel(&rel_dir);
+
+        tokio::fs::create_dir_all(&target_dir)
             .await
-            .map_err(|e| format!("创建保险库目录失败: {e}"))?;
+            .map_err(|e| format!("创建账户保险库目录失败: {e}"))?;
 
         let kdf = create_default_kdf_params();
         let derived_key = derive_master_key(master_password, kdf.clone()).await?;
@@ -322,9 +648,9 @@ impl VaultService {
         envelopes.insert(default_prefs.id.clone(), prefs_env);
         envelopes.insert(default_group.id.clone(), group_env);
 
-        atomic_write_json(&self.meta_path(), &meta).await?;
+        atomic_write_json(&target_dir.join("vault.meta.json"), &meta).await?;
         atomic_write_json(
-            &self.items_path(),
+            &target_dir.join("vault.items.enc.json"),
             &VaultItemsDisk {
                 schema_version: SCHEMA_VERSION,
                 envelopes: envelopes.clone(),
@@ -332,8 +658,24 @@ impl VaultService {
         )
         .await?;
 
-        {
+        let next_reg = {
             let mut guard = self.inner.write().await;
+            let reg = guard.registry.get_or_insert_with(Default::default);
+            let entry = VaultAccountEntryDisk {
+                id: account_id.clone(),
+                name: resolved_name,
+                rel_dir,
+                created_at: now,
+                last_used_at: now,
+                sync_enabled: false,
+                sync_provider: None,
+                sync_username: None,
+                sync_target: None,
+            };
+            reg.accounts.push(entry);
+            reg.active_account_id = Some(account_id);
+            let reg_snapshot = reg.clone();
+
             guard.master_key = Some(derived_key);
             guard.meta = Some(meta);
             guard.envelopes = envelopes;
@@ -342,16 +684,45 @@ impl VaultService {
             guard.hosts.clear();
             guard.snippets.clear();
             guard.preferences = Some(default_prefs);
-        }
+            reg_snapshot
+        };
 
+        atomic_write_json(&self.registry_path(), &next_reg).await?;
         self.get_active_data().await
     }
 
-    pub async fn unlock(&self, master_password: String) -> Result<VaultData, String> {
-        self.ensure_legacy_vault_migrated().await;
-        let meta = read_json_file::<VaultMeta>(&self.meta_path())
+    pub async fn unlock(
+        &self,
+        master_password: String,
+        account_id: Option<String>,
+    ) -> Result<VaultData, String> {
+        self.ensure_registry_loaded().await;
+
+        let (target_id, target_rel_dir) = {
+            let guard = self.inner.read().await;
+            let reg = guard
+                .registry
+                .as_ref()
+                .ok_or_else(|| "尚未初始化任何本地账户".to_string())?;
+            let chosen_id = account_id
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| reg.active_account_id.clone())
+                .ok_or_else(|| "请先选择要解锁的账户".to_string())?;
+            let entry = reg
+                .accounts
+                .iter()
+                .find(|a| a.id == chosen_id)
+                .ok_or_else(|| "未找到指定的本地账户，请返回账户列表重新选择".to_string())?;
+            (entry.id.clone(), entry.rel_dir.clone())
+        };
+
+        let target_dir = self.account_dir_for_rel(&target_rel_dir);
+        let meta_path = target_dir.join("vault.meta.json");
+        let items_path = target_dir.join("vault.items.enc.json");
+
+        let meta = read_json_file::<VaultMeta>(&meta_path)
             .await?
-            .ok_or_else(|| "未找到本地保险库，请先初始化主密码".to_string())?;
+            .ok_or_else(|| "未找到该账户的加密元数据文件".to_string())?;
 
         let mut derived_key = derive_master_key(master_password, meta.kdf.clone()).await?;
         if !verify_key_check(&derived_key, &meta.key_check) {
@@ -359,7 +730,7 @@ impl VaultService {
             return Err("主密码不正确，请重试".to_string());
         }
 
-        let disk = read_json_file::<VaultItemsDisk>(&self.items_path()).await?;
+        let disk = read_json_file::<VaultItemsDisk>(&items_path).await?;
         let mut envelopes = disk.map(|d| d.envelopes).unwrap_or_default();
 
         let mut groups = HashMap::new();
@@ -412,7 +783,7 @@ impl VaultService {
 
         if needs_persist {
             atomic_write_json(
-                &self.items_path(),
+                &items_path,
                 &VaultItemsDisk {
                     schema_version: SCHEMA_VERSION,
                     envelopes: envelopes.clone(),
@@ -421,11 +792,19 @@ impl VaultService {
             .await?;
         }
 
-        {
+        let next_reg = {
             let mut guard = self.inner.write().await;
             if let Some(mut old_key) = guard.master_key.take() {
                 old_key.zeroize();
             }
+            let reg = guard.registry.get_or_insert_with(Default::default);
+            reg.active_account_id = Some(target_id.clone());
+            if let Some(acc) = reg.accounts.iter_mut().find(|a| a.id == target_id) {
+                acc.last_used_at = now_ms();
+                acc.apply_sync_meta(&meta.sync);
+            }
+            let reg_snapshot = reg.clone();
+
             guard.master_key = Some(derived_key);
             guard.meta = Some(meta);
             guard.envelopes = envelopes;
@@ -433,8 +812,10 @@ impl VaultService {
             guard.hosts = hosts;
             guard.snippets = snippets;
             guard.preferences = preferences;
-        }
+            reg_snapshot
+        };
 
+        atomic_write_json(&self.registry_path(), &next_reg).await?;
         self.get_active_data().await
     }
 
@@ -443,11 +824,116 @@ impl VaultService {
         if let Some(mut key) = guard.master_key.take() {
             key.zeroize();
         }
+        guard.meta = None;
         guard.groups.clear();
         guard.hosts.clear();
         guard.snippets.clear();
         guard.preferences = None;
         guard.envelopes.clear();
+    }
+
+    pub async fn logout(&self) -> Result<VaultStatus, String> {
+        self.ensure_registry_loaded().await;
+        self.lock().await;
+
+        let next_reg = {
+            let mut guard = self.inner.write().await;
+            let reg = guard.registry.get_or_insert_with(Default::default);
+            reg.active_account_id = None;
+            reg.clone()
+        };
+        atomic_write_json(&self.registry_path(), &next_reg).await?;
+        Ok(self.get_status().await)
+    }
+
+    pub async fn select_account(
+        &self,
+        account_id: Option<String>,
+    ) -> Result<VaultStatus, String> {
+        self.ensure_registry_loaded().await;
+        self.lock().await;
+
+        let next_reg = {
+            let mut guard = self.inner.write().await;
+            let reg = guard.registry.get_or_insert_with(Default::default);
+            let normalized = account_id.filter(|s| !s.trim().is_empty());
+            if let Some(ref aid) = normalized {
+                if !reg.accounts.iter().any(|a| &a.id == aid) {
+                    return Err("未找到所选账户".to_string());
+                }
+            }
+            reg.active_account_id = normalized;
+            reg.clone()
+        };
+        atomic_write_json(&self.registry_path(), &next_reg).await?;
+        Ok(self.get_status().await)
+    }
+
+    pub async fn rename_account(
+        &self,
+        account_id: &str,
+        new_name: String,
+    ) -> Result<VaultStatus, String> {
+        self.ensure_registry_loaded().await;
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return Err("账户名称不能为空".to_string());
+        }
+
+        let next_reg = {
+            let mut guard = self.inner.write().await;
+            let reg = guard.registry.get_or_insert_with(Default::default);
+            let validated =
+                Self::validate_or_resolve_name(&reg.accounts, Some(trimmed), trimmed, Some(account_id))?;
+            let entry = reg
+                .accounts
+                .iter_mut()
+                .find(|a| a.id == account_id)
+                .ok_or_else(|| "未找到指定账户".to_string())?;
+            entry.name = validated;
+            reg.clone()
+        };
+        atomic_write_json(&self.registry_path(), &next_reg).await?;
+        Ok(self.get_status().await)
+    }
+
+    pub async fn delete_account(&self, account_id: &str) -> Result<VaultStatus, String> {
+        self.ensure_registry_loaded().await;
+
+        let (removed_entry, was_active, next_reg) = {
+            let mut guard = self.inner.write().await;
+            let reg = guard.registry.get_or_insert_with(Default::default);
+            let idx = reg
+                .accounts
+                .iter()
+                .position(|a| a.id == account_id)
+                .ok_or_else(|| "未找到要移除的本地账户".to_string())?;
+            let removed = reg.accounts.remove(idx);
+            let was_active = reg.active_account_id.as_deref() == Some(account_id);
+            if was_active {
+                reg.active_account_id = None;
+            }
+            (removed, was_active, reg.clone())
+        };
+
+        if was_active {
+            self.lock().await;
+        }
+
+        atomic_write_json(&self.registry_path(), &next_reg).await?;
+
+        let target_dir = self.account_dir_for_rel(&removed_entry.rel_dir);
+        for fname in ["vault.meta.json", "vault.items.enc.json", "sync.secret.bin"] {
+            let p = target_dir.join(fname);
+            if file_exists(&p).await {
+                let _ = tokio::fs::remove_file(&p).await;
+            }
+        }
+        if removed_entry.rel_dir.starts_with("accounts/") && file_exists(&target_dir).await {
+            let _ = tokio::fs::remove_dir_all(&target_dir).await;
+        }
+
+        Ok(self.get_status().await)
     }
 
     pub async fn get_active_data(&self) -> Result<VaultData, String> {
@@ -506,8 +992,9 @@ impl VaultService {
     }
 
     async fn persist_envelopes(&self, envelopes: &HashMap<String, EncryptedEnvelope>) -> Result<(), String> {
+        let items_path = self.active_items_path().await;
         atomic_write_json(
-            &self.items_path(),
+            &items_path,
             &VaultItemsDisk {
                 schema_version: SCHEMA_VERSION,
                 envelopes: envelopes.clone(),
@@ -1057,10 +1544,11 @@ impl VaultService {
     }
 
     pub async fn update_sync_meta(&self, patch: SyncMetaPatch) -> Result<VaultMeta, String> {
-        let meta = {
+        let meta_path = self.active_meta_path().await;
+        let (meta, maybe_reg) = {
             let mut guard = self.inner.write().await;
             if guard.meta.is_none() {
-                let disk_meta = read_json_file::<VaultMeta>(&self.meta_path())
+                let disk_meta = read_json_file::<VaultMeta>(&meta_path)
                     .await?
                     .ok_or_else(|| "本地保险库尚未初始化".to_string())?;
                 guard.meta = Some(disk_meta);
@@ -1096,17 +1584,49 @@ impl VaultService {
             if let Some(v) = patch.auto_push_on_change {
                 m.sync.auto_push_on_change = Some(v);
             }
-            m.clone()
+            let cloned_meta = m.clone();
+
+            let mut reg_to_persist = None;
+            if let Some(ref mut reg) = guard.registry {
+                if let Some(ref aid) = reg.active_account_id {
+                    if let Some(entry) = reg.accounts.iter_mut().find(|a| &a.id == aid) {
+                        entry.apply_sync_meta(&cloned_meta.sync);
+                        reg_to_persist = Some(reg.clone());
+                    }
+                }
+            }
+            (cloned_meta, reg_to_persist)
         };
 
-        atomic_write_json(&self.meta_path(), &meta).await?;
+        atomic_write_json(&meta_path, &meta).await?;
+        if let Some(reg) = maybe_reg {
+            let _ = atomic_write_json(&self.registry_path(), &reg).await;
+        }
         Ok(meta)
     }
 
-    pub async fn initialize_from_remote(&self, params: RemoteInitParams) -> Result<(), String> {
-        if file_exists(&self.meta_path()).await {
-            return Err("本地保险库已存在，请先解锁后再登录绑定云同步".to_string());
-        }
+    pub async fn initialize_from_remote(&self, params: RemoteInitParams) -> Result<String, String> {
+        self.ensure_registry_loaded().await;
+
+        let resolved_name = {
+            let guard = self.inner.read().await;
+            let accounts = guard
+                .registry
+                .as_ref()
+                .map(|r| r.accounts.as_slice())
+                .unwrap_or(&[]);
+            let fallback = if params.username.trim().is_empty() {
+                "云端同步账户"
+            } else {
+                params.username.trim()
+            };
+            Self::validate_or_resolve_name(
+                accounts,
+                params.account_name.as_deref(),
+                fallback,
+                None,
+            )?
+        };
 
         let mut derived_key =
             derive_master_key(params.master_password, params.kdf.clone()).await?;
@@ -1115,9 +1635,15 @@ impl VaultService {
             return Err("主密码与云端保险库不匹配，无法解密数据".to_string());
         }
 
-        tokio::fs::create_dir_all(&self.vault_dir)
+        self.lock().await;
+
+        let account_id = Uuid::new_v4().to_string();
+        let rel_dir = format!("accounts/{account_id}");
+        let target_dir = self.account_dir_for_rel(&rel_dir);
+
+        tokio::fs::create_dir_all(&target_dir)
             .await
-            .map_err(|e| format!("创建保险库目录失败: {e}"))?;
+            .map_err(|e| format!("创建账户保险库目录失败: {e}"))?;
 
         let now = now_ms();
         let meta = VaultMeta {
@@ -1141,18 +1667,47 @@ impl VaultService {
         };
 
         let empty_envelopes = HashMap::new();
-        atomic_write_json(&self.meta_path(), &meta).await?;
-        self.persist_envelopes(&empty_envelopes).await?;
+        atomic_write_json(&target_dir.join("vault.meta.json"), &meta).await?;
+        atomic_write_json(
+            &target_dir.join("vault.items.enc.json"),
+            &VaultItemsDisk {
+                schema_version: SCHEMA_VERSION,
+                envelopes: empty_envelopes.clone(),
+            },
+        )
+        .await?;
 
-        let mut guard = self.inner.write().await;
-        guard.master_key = Some(derived_key);
-        guard.meta = Some(meta);
-        guard.envelopes = empty_envelopes;
-        guard.groups.clear();
-        guard.hosts.clear();
-        guard.snippets.clear();
-        guard.preferences = Some(UserPreferences::default_with_time(now, 0));
-        Ok(())
+        let next_reg = {
+            let mut guard = self.inner.write().await;
+            let reg = guard.registry.get_or_insert_with(Default::default);
+            let mut entry = VaultAccountEntryDisk {
+                id: account_id.clone(),
+                name: resolved_name,
+                rel_dir,
+                created_at: now,
+                last_used_at: now,
+                sync_enabled: true,
+                sync_provider: None,
+                sync_username: None,
+                sync_target: None,
+            };
+            entry.apply_sync_meta(&meta.sync);
+            reg.accounts.push(entry);
+            reg.active_account_id = Some(account_id.clone());
+            let reg_snapshot = reg.clone();
+
+            guard.master_key = Some(derived_key);
+            guard.meta = Some(meta);
+            guard.envelopes = empty_envelopes;
+            guard.groups.clear();
+            guard.hosts.clear();
+            guard.snippets.clear();
+            guard.preferences = Some(UserPreferences::default_with_time(now, 0));
+            reg_snapshot
+        };
+
+        atomic_write_json(&self.registry_path(), &next_reg).await?;
+        Ok(account_id)
     }
 
     pub async fn adopt_remote_kdf(
@@ -1161,6 +1716,7 @@ impl VaultService {
         remote_kdf: KdfParams,
         remote_key_check: CipherPayload,
     ) -> Result<(), String> {
+        let meta_path = self.active_meta_path().await;
         let mut new_key = derive_master_key(remote_master_password, remote_kdf.clone()).await?;
         if !verify_key_check(&new_key, &remote_key_check) {
             new_key.zeroize();
@@ -1276,7 +1832,7 @@ impl VaultService {
             (m.clone(), next_envelopes)
         };
 
-        atomic_write_json(&self.meta_path(), &next_meta).await?;
+        atomic_write_json(&meta_path, &next_meta).await?;
         self.persist_envelopes(&next_envelopes).await?;
         Ok(())
     }
@@ -1618,5 +2174,223 @@ impl VaultService {
         })
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_host_input(name: &str, hostname: &str) -> HostInput {
+        HostInput {
+            id: None,
+            group_id: None,
+            name: name.to_string(),
+            hostname: hostname.to_string(),
+            port: 22,
+            username: "root".to_string(),
+            auth_type: "password".to_string(),
+            password: Some("secret123".to_string()),
+            private_key: None,
+            passphrase: None,
+            tags: vec!["prod".to_string()],
+            notes: String::new(),
+            keep_alive_interval: 30,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_multi_account_create_logout_remote_restore_and_switch() {
+        let tmp_root =
+            std::env::temp_dir().join(format!("xiziterm_multi_acc_{}", Uuid::new_v4()));
+        let vault = VaultService::new_with_root(tmp_root.clone());
+
+        // 0. Initially uninitialized
+        let st0 = vault.get_status().await;
+        assert!(!st0.initialized);
+        assert!(st0.accounts.is_empty());
+
+        // 1. User creates local Account "A" and saves "Host-A"
+        vault
+            .initialize("password_for_A".to_string(), Some("A".to_string()))
+            .await
+            .unwrap();
+        vault
+            .save_host(sample_host_input("Host-A", "10.0.0.1"))
+            .await
+            .unwrap();
+        let st_a = vault.get_status().await;
+        let id_a = st_a.active_account_id.clone().unwrap();
+        assert_eq!(st_a.active_account_name.as_deref(), Some("A"));
+
+        // Duplicate name "a" (case-insensitive) should be rejected
+        let dup_err = vault
+            .initialize("another_pw".to_string(), Some("a".to_string()))
+            .await;
+        assert!(dup_err.is_err());
+
+        // 2. User exits Account A (logout) -> active_account_id becomes None, A stays preserved
+        let st_logged_out = vault.logout().await.unwrap();
+        assert!(st_logged_out.initialized);
+        assert!(!st_logged_out.unlocked);
+        assert!(st_logged_out.active_account_id.is_none());
+        assert_eq!(st_logged_out.accounts.len(), 1);
+
+        // 3. User restores remote Account "B" from cloud with its own master password & encrypted host
+        let mut remote_kdf = create_default_kdf_params();
+        remote_kdf.iterations = 10_000;
+        let remote_key = derive_master_key("password_for_B".to_string(), remote_kdf.clone())
+            .await
+            .unwrap();
+        let remote_key_check = create_key_check(&remote_key).unwrap();
+        let now = now_ms();
+        let remote_host = HostConfig {
+            id: Uuid::new_v4().to_string(),
+            group_id: None,
+            name: "Host-B-Cloud".to_string(),
+            hostname: "192.168.88.10".to_string(),
+            port: 22,
+            username: "ubuntu".to_string(),
+            auth_type: "password".to_string(),
+            password: Some("cloud_pw".to_string()),
+            private_key: None,
+            passphrase: None,
+            tags: vec![],
+            notes: String::new(),
+            keep_alive_interval: 30,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+            sync_version: 1,
+        };
+        let remote_host_env = encrypt_vault_item(
+            &remote_key,
+            "host",
+            &remote_host.id,
+            &remote_host,
+            EnvelopeMetaInput {
+                is_deleted: false,
+                client_updated_at: now,
+                dirty: Some(false),
+                server_seq: Some(1),
+            },
+        )
+        .unwrap();
+        let mut remote_items = HashMap::new();
+        remote_items.insert(remote_host.id.clone(), remote_host_env);
+
+        let id_b = vault
+            .initialize_from_remote(RemoteInitParams {
+                account_name: Some("B".to_string()),
+                master_password: "password_for_B".to_string(),
+                kdf: remote_kdf,
+                key_check: remote_key_check,
+                provider: "webdav".to_string(),
+                server_url: "https://dav.example.com/dav/".to_string(),
+                username: "cloud_user_b".to_string(),
+                webdav_remote_dir: Some("/XiZiTerm".to_string()),
+            })
+            .await
+            .unwrap();
+        vault.merge_snapshot_envelopes(&remote_items).await.unwrap();
+
+        // Both A and B exist locally now!
+        let st_both = vault.get_status().await;
+        assert_eq!(st_both.accounts.len(), 2);
+        assert_eq!(st_both.active_account_name.as_deref(), Some("B"));
+        let data_b = vault.get_active_data().await.unwrap();
+        assert_eq!(data_b.hosts.len(), 1);
+        assert_eq!(data_b.hosts[0].name, "Host-B-Cloud");
+
+        // 4. Switch back to Account A anytime -> sees ONLY Host-A
+        let data_a = vault
+            .unlock("password_for_A".to_string(), Some(id_a.clone()))
+            .await
+            .unwrap();
+        assert_eq!(data_a.hosts.len(), 1);
+        assert_eq!(data_a.hosts[0].name, "Host-A");
+
+        // 5. Switch back to Account B anytime -> sees ONLY Host-B-Cloud
+        let data_b_again = vault
+            .unlock("password_for_B".to_string(), Some(id_b.clone()))
+            .await
+            .unwrap();
+        assert_eq!(data_b_again.hosts.len(), 1);
+        assert_eq!(data_b_again.hosts[0].name, "Host-B-Cloud");
+
+        // 6. Rename Account A -> "个人本地A", and remove Account A
+        let st_renamed = vault
+            .rename_account(&id_a, "个人本地A".to_string())
+            .await
+            .unwrap();
+        assert!(st_renamed.accounts.iter().any(|a| a.name == "个人本地A"));
+
+        let st_after_del = vault.delete_account(&id_a).await.unwrap();
+        assert_eq!(st_after_del.accounts.len(), 1);
+        assert_eq!(st_after_del.accounts[0].name, "B");
+
+        let _ = std::fs::remove_dir_all(&tmp_root);
+    }
+
+    #[tokio::test]
+    async fn test_legacy_single_vault_auto_migrates_into_multi_account_registry() {
+        let tmp_root =
+            std::env::temp_dir().join(format!("xiziterm_legacy_mig_{}", Uuid::new_v4()));
+        let legacy_dir = tmp_root.join("vault");
+        tokio::fs::create_dir_all(&legacy_dir).await.unwrap();
+
+        let mut kdf = create_default_kdf_params();
+        kdf.iterations = 10_000;
+        let key = derive_master_key("legacy_master_pw".to_string(), kdf.clone())
+            .await
+            .unwrap();
+        let key_check = create_key_check(&key).unwrap();
+        let now = now_ms();
+        let meta = VaultMeta {
+            schema_version: SCHEMA_VERSION,
+            device_id: "dev-legacy".to_string(),
+            created_at: now,
+            kdf,
+            key_check,
+            sync: SyncConfigMeta {
+                enabled: true,
+                provider: Some("webdav".to_string()),
+                server_url: "https://dav.jianguoyun.com/dav/".to_string(),
+                username: "legacy_ops".to_string(),
+                webdav_remote_dir: Some("/XiZiTerm".to_string()),
+                webdav_last_etag: None,
+                last_server_seq: 3,
+                last_synced_at: Some(now),
+                auto_sync_on_unlock: Some(true),
+                auto_push_on_change: Some(true),
+            },
+        };
+        atomic_write_json(&legacy_dir.join("vault.meta.json"), &meta)
+            .await
+            .unwrap();
+        atomic_write_json(
+            &legacy_dir.join("vault.items.enc.json"),
+            &VaultItemsDisk {
+                schema_version: SCHEMA_VERSION,
+                envelopes: HashMap::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let vault = VaultService::new_with_root(tmp_root.clone());
+        let st = vault.get_status().await;
+        assert!(st.initialized);
+        assert_eq!(st.accounts.len(), 1);
+        assert_eq!(st.accounts[0].name, "legacy_ops");
+        assert!(st.accounts[0].sync_enabled);
+
+        let unlocked = vault
+            .unlock("legacy_master_pw".to_string(), None)
+            .await
+            .unwrap();
+        assert_eq!(unlocked.preferences.id, "preferences");
+
+        let _ = std::fs::remove_dir_all(&tmp_root);
     }
 }

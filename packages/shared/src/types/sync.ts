@@ -134,6 +134,7 @@ export interface WebDavVaultBundle {
 }
 
 export interface SyncRestorePayload {
+  accountName?: string;
   provider?: SyncProviderType;
   serverUrl: string;
   mode: 'password' | 'token';

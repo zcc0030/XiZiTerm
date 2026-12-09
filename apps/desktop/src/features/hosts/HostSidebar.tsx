@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cloud,
+  CloudDownload,
   CloudOff,
   Columns2,
   Folder,
@@ -13,6 +14,7 @@ import {
   Laptop,
   Loader2,
   Lock,
+  LogOut,
   Pencil,
   Play,
   Plus,
@@ -22,6 +24,8 @@ import {
   Settings,
   Terminal,
   Trash2,
+  User,
+  Users,
 } from 'lucide-react';
 import type { HostConfig, HostGroup } from '@xiziterm/shared';
 import { Button } from '@/components/ui/button';
@@ -58,6 +62,7 @@ export function HostSidebar({
   onOpenSettings,
   onOpenSyncSettings,
 }: HostSidebarProps) {
+  const vaultStatus = useVaultStore((s) => s.status);
   const groups = useVaultStore((s) => s.groups);
   const hosts = useVaultStore((s) => s.hosts);
   const syncStatus = useVaultStore((s) => s.syncStatus);
@@ -71,6 +76,9 @@ export function HostSidebar({
   const deleteGroup = useVaultStore((s) => s.deleteGroup);
   const deleteHost = useVaultStore((s) => s.deleteHost);
   const lockVault = useVaultStore((s) => s.lockVault);
+  const logoutVault = useVaultStore((s) => s.logoutVault);
+  const selectAccount = useVaultStore((s) => s.selectAccount);
+  const renameAccount = useVaultStore((s) => s.renameAccount);
 
   const openHostTab = useTerminalStore((s) => s.openHostTab);
   const openLocalTab = useTerminalStore((s) => s.openLocalTab);
@@ -90,6 +98,13 @@ export function HostSidebar({
   const [renameText, setRenameText] = React.useState('');
   const [shellMenuOpen, setShellMenuOpen] = React.useState(false);
   const [refreshingShells, setRefreshingShells] = React.useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = React.useState(false);
+  const [renamingCurrentAccount, setRenamingCurrentAccount] =
+    React.useState(false);
+  const [accountRenameDraft, setAccountRenameDraft] = React.useState('');
+  const [accountRenameError, setAccountRenameError] = React.useState<
+    string | null
+  >(null);
 
   React.useEffect(() => {
     void loadLocalShells();
@@ -204,6 +219,33 @@ export function HostSidebar({
     await lockVault();
   };
 
+  const handleLogoutToAccounts = async (
+    intent: 'accounts' | 'create-local' | 'restore-cloud' = 'accounts'
+  ) => {
+    resetAllTabs();
+    await logoutVault(intent);
+  };
+
+  const handleSwitchToAccount = async (targetAccountId: string) => {
+    resetAllTabs();
+    await selectAccount(targetAccountId);
+  };
+
+  const handleRenameCurrentAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vaultStatus?.activeAccountId) return;
+    const trimmed = accountRenameDraft.trim();
+    if (!trimmed) return;
+    setAccountRenameError(null);
+    const res = await renameAccount(vaultStatus.activeAccountId, trimmed);
+    if (!res.ok) {
+      setAccountRenameError(res.error ?? '重命名失败');
+      return;
+    }
+    setRenamingCurrentAccount(false);
+    setAccountRenameDraft('');
+  };
+
   const handleQuickSync = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!syncStatus?.enabled) {
@@ -218,6 +260,8 @@ export function HostSidebar({
   const isSyncing = syncStatus?.state === 'syncing';
   const isSyncError = syncStatus?.state === 'error';
   const isSyncEnabled = Boolean(syncStatus?.enabled);
+  const currentAccountName = vaultStatus?.activeAccountName ?? '默认账户';
+  const savedAccounts = vaultStatus?.accounts ?? [];
 
   if (collapsed) {
     return (
@@ -279,8 +323,16 @@ export function HostSidebar({
           </button>
           <button
             type="button"
+            onClick={() => void handleLogoutToAccounts('accounts')}
+            title={`当前账户：${currentAccountName}（点击退出或切换其他账户）`}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-theme-muted hover:bg-theme-hover hover:text-theme-accent"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
             onClick={handleLock}
-            title="锁定保险库"
+            title={`临时锁定账户「${currentAccountName}」`}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-theme-muted hover:bg-theme-error-soft hover:text-theme-error"
           >
             <Lock className="h-4 w-4" />
@@ -296,7 +348,7 @@ export function HostSidebar({
       className="flex h-full shrink-0 flex-col border-r border-theme-border bg-theme-sidebar"
     >
       {/* Brand Header */}
-      <div className="flex items-center justify-between border-b border-theme-border px-3.5 py-3">
+      <div className="flex items-center justify-between border-b border-theme-border px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-theme-accent/35 bg-theme-accent-soft text-theme-accent">
             <Terminal className="h-4 w-4" />
@@ -318,6 +370,182 @@ export function HostSidebar({
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
+      </div>
+
+      {/* Multi-Account Current Profile & Quick Switcher */}
+      <div className="border-b border-theme-border px-3 py-2">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-theme-border bg-theme-elevated/70 px-2.5 py-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setAccountMenuOpen((v) => !v);
+              setAccountRenameError(null);
+            }}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+            title="展开切换本地多账户、新建本地账户或从云端恢复其他账户"
+          >
+            <User className="h-3.5 w-3.5 shrink-0 text-theme-accent" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-xs font-semibold text-theme-primary">
+                  {currentAccountName}
+                </span>
+                {savedAccounts.length > 1 && width >= 240 && (
+                  <span className="shrink-0 rounded bg-theme-accent-soft px-1.5 py-0.5 text-[9px] font-medium leading-none text-theme-accent">
+                    {savedAccounts.length} 账户
+                  </span>
+                )}
+              </div>
+            </div>
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 text-theme-muted transition-transform ${
+                accountMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleLogoutToAccounts('accounts')}
+            title="退出当前账户，返回多账户列表进行切换、新建或云端恢复"
+            className="shrink-0 whitespace-nowrap rounded-md border border-theme-border/80 bg-theme-base/65 px-2.5 py-1 text-[11px] font-medium text-theme-muted transition-colors hover:border-theme-accent/50 hover:bg-theme-hover hover:text-theme-accent"
+          >
+            退出
+          </button>
+        </div>
+
+        {accountMenuOpen && (
+          <div className="mt-2 space-y-2 rounded-xl border border-theme-border bg-theme-base p-2.5 text-xs">
+            <div className="flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wider text-theme-muted">
+              <span>本机已存账户 ({savedAccounts.length})</span>
+              {!renamingCurrentAccount && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountRenameDraft(currentAccountName);
+                    setRenamingCurrentAccount(true);
+                    setAccountRenameError(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-theme-accent hover:bg-theme-accent-soft/50"
+                >
+                  <Pencil className="h-2.5 w-2.5" />
+                  改名
+                </button>
+              )}
+            </div>
+
+            {renamingCurrentAccount && (
+              <form
+                onSubmit={(e) => void handleRenameCurrentAccount(e)}
+                className="space-y-1.5"
+              >
+                <Input
+                  value={accountRenameDraft}
+                  onChange={(e) => setAccountRenameDraft(e.target.value)}
+                  placeholder="输入当前账户新名称"
+                  className="h-7 text-xs"
+                  autoFocus
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button type="submit" size="sm" className="h-7 px-3">
+                    保存
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-7 px-3"
+                    onClick={() => setRenamingCurrentAccount(false)}
+                  >
+                    取消
+                  </Button>
+                </div>
+                {accountRenameError && (
+                  <p className="text-[10px] text-theme-error">
+                    {accountRenameError}
+                  </p>
+                )}
+              </form>
+            )}
+
+            <div className="max-h-36 space-y-1 overflow-y-auto">
+              {savedAccounts.map((acc) => {
+                const isCurrent = acc.id === vaultStatus?.activeAccountId;
+                return (
+                  <div
+                    key={acc.id}
+                    className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 ${
+                      isCurrent
+                        ? 'bg-theme-accent-soft/65 text-theme-accent'
+                        : 'text-theme-primary hover:bg-theme-hover'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">{acc.name}</div>
+                      <div className="truncate text-[10px] text-theme-muted">
+                        {acc.syncEnabled
+                          ? `${acc.syncProvider === 'webdav' ? 'WebDAV' : 'VPS'} 同步`
+                          : '本地独立账户'}
+                      </div>
+                    </div>
+                    {isCurrent ? (
+                      <Badge variant="emerald" className="px-2 py-0.5">
+                        当前
+                      </Badge>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleSwitchToAccount(acc.id)}
+                        className="shrink-0 whitespace-nowrap rounded-md border border-theme-border bg-theme-elevated px-2.5 py-1 text-[11px] font-medium text-theme-primary transition-colors hover:border-theme-accent/60 hover:text-theme-accent"
+                      >
+                        切换
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div
+              className={`grid gap-1.5 border-t border-theme-border pt-2 ${
+                width < 260 ? 'grid-cols-1' : 'grid-cols-2'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => void handleLogoutToAccounts('create-local')}
+                title="退出当前账户并在本机新建一个独立加密账户"
+                className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-theme-border bg-theme-elevated/75 px-3 text-xs font-medium text-theme-primary transition-colors hover:border-theme-accent/55 hover:bg-theme-hover hover:text-theme-accent"
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0 text-theme-accent" />
+                <span>
+                  {width >= 310 || width < 260 ? '新建本地账户' : '新建本地'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogoutToAccounts('restore-cloud')}
+                title="退出当前账户并从 WebDAV / VPS 恢复另一个独立账户"
+                className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-theme-border bg-theme-elevated/75 px-3 text-xs font-medium text-theme-primary transition-colors hover:border-theme-online/55 hover:bg-theme-hover hover:text-theme-online"
+              >
+                <CloudDownload className="h-3.5 w-3.5 shrink-0 text-theme-online" />
+                <span>
+                  {width >= 310 || width < 260 ? '恢复云端账户' : '云端恢复'}
+                </span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleLogoutToAccounts('accounts')}
+              title="进入完整的多账户管理页面，支持查看同步详情、改名与移除误建的本地账户"
+              className="inline-flex h-8 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-theme-border bg-theme-elevated/45 px-3 text-xs font-medium text-theme-muted transition-colors hover:border-theme-accent/45 hover:bg-theme-hover hover:text-theme-primary"
+            >
+              <Users className="h-3.5 w-3.5 shrink-0" />
+              <span>进入账户管理页</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Search & New Host */}
@@ -826,26 +1054,36 @@ export function HostSidebar({
       </div>
 
       {/* Footer Controls */}
-      <div className="flex items-center justify-between px-3 py-2">
-        <Button
-          variant="ghost"
-          size="sm"
+      <div className="flex items-center justify-between gap-1 px-2 py-2">
+        <button
+          type="button"
           onClick={onOpenSettings}
-          className="text-theme-muted"
+          title="打开终端偏好设置"
+          className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-theme-muted transition-colors hover:bg-theme-hover hover:text-theme-primary"
         >
-          <Settings className="h-3.5 w-3.5" />
-          终端设置
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleLock}
-          className="text-theme-muted hover:text-theme-error"
-          title="清除内存中的主密钥并锁定"
-        >
-          <Lock className="h-3.5 w-3.5" />
-          锁定
-        </Button>
+          <Settings className="h-3.5 w-3.5 shrink-0" />
+          <span>{width >= 295 ? '终端设置' : '设置'}</span>
+        </button>
+        <div className="flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void handleLogoutToAccounts('accounts')}
+            title="退出当前账户，切换其他账户、新建账户或从云端恢复独立账户"
+            className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-theme-muted transition-colors hover:bg-theme-hover hover:text-theme-accent"
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            <span>{width >= 260 ? '切换/退出' : '退出'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleLock}
+            title="临时锁定当前账户"
+            className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-theme-muted transition-colors hover:bg-theme-error-soft hover:text-theme-error"
+          >
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            <span>锁定</span>
+          </button>
+        </div>
       </div>
     </aside>
   );

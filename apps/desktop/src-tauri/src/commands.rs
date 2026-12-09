@@ -23,6 +23,13 @@ pub struct AppState {
     pub deploy: DeployService,
 }
 
+async fn teardown_active_sessions(state: &AppState) {
+    state.sync.on_vault_locked().await;
+    state.monitor.stop_all().await;
+    state.local_pty.disconnect_all().await;
+    state.ssh.disconnect_all().await;
+}
+
 // --- Vault & Dialog Commands ---
 
 #[tauri::command]
@@ -32,13 +39,21 @@ pub async fn vault_status(state: State<'_, AppState>) -> Result<VaultStatus, Str
 
 #[tauri::command]
 pub async fn vault_init(
+    app: AppHandle,
     state: State<'_, AppState>,
     master_password: String,
+    account_name: Option<String>,
 ) -> Result<ActionResult<VaultData>, String> {
-    Ok(match state.vault.initialize(master_password).await {
-        Ok(data) => ActionResult::ok(data),
-        Err(e) => ActionResult::err(e),
-    })
+    if state.vault.is_unlocked().await {
+        teardown_active_sessions(&state).await;
+    }
+    match state.vault.initialize(master_password, account_name).await {
+        Ok(data) => {
+            state.sync.on_vault_unlocked(&app, &state.vault).await;
+            Ok(ActionResult::ok(data))
+        }
+        Err(e) => Ok(ActionResult::err(e)),
+    }
 }
 
 #[tauri::command]
@@ -46,8 +61,12 @@ pub async fn vault_unlock(
     app: AppHandle,
     state: State<'_, AppState>,
     master_password: String,
+    account_id: Option<String>,
 ) -> Result<ActionResult<VaultData>, String> {
-    match state.vault.unlock(master_password).await {
+    if state.vault.is_unlocked().await {
+        teardown_active_sessions(&state).await;
+    }
+    match state.vault.unlock(master_password, account_id).await {
         Ok(data) => {
             state.sync.on_vault_unlocked(&app, &state.vault).await;
             Ok(ActionResult::ok(data))
@@ -58,11 +77,63 @@ pub async fn vault_unlock(
 
 #[tauri::command]
 pub async fn vault_lock(state: State<'_, AppState>) -> Result<ActionResult<()>, String> {
-    state.sync.on_vault_locked().await;
-    state.monitor.stop_all().await;
-    state.ssh.disconnect_all().await;
+    teardown_active_sessions(&state).await;
     state.vault.lock().await;
     Ok(ActionResult::ok_unit())
+}
+
+#[tauri::command]
+pub async fn vault_logout(
+    state: State<'_, AppState>,
+) -> Result<ActionResult<VaultStatus>, String> {
+    teardown_active_sessions(&state).await;
+    Ok(match state.vault.logout().await {
+        Ok(st) => ActionResult::ok(st),
+        Err(e) => ActionResult::err(e),
+    })
+}
+
+#[tauri::command]
+pub async fn vault_select_account(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+) -> Result<ActionResult<VaultStatus>, String> {
+    if state.vault.is_unlocked().await {
+        teardown_active_sessions(&state).await;
+    }
+    Ok(match state.vault.select_account(account_id).await {
+        Ok(st) => ActionResult::ok(st),
+        Err(e) => ActionResult::err(e),
+    })
+}
+
+#[tauri::command]
+pub async fn vault_rename_account(
+    state: State<'_, AppState>,
+    account_id: String,
+    new_name: String,
+) -> Result<ActionResult<VaultStatus>, String> {
+    Ok(
+        match state.vault.rename_account(&account_id, new_name).await {
+            Ok(st) => ActionResult::ok(st),
+            Err(e) => ActionResult::err(e),
+        },
+    )
+}
+
+#[tauri::command]
+pub async fn vault_delete_account(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<ActionResult<VaultStatus>, String> {
+    let cur = state.vault.get_status().await;
+    if cur.active_account_id.as_deref() == Some(account_id.as_str()) {
+        teardown_active_sessions(&state).await;
+    }
+    Ok(match state.vault.delete_account(&account_id).await {
+        Ok(st) => ActionResult::ok(st),
+        Err(e) => ActionResult::err(e),
+    })
 }
 
 #[tauri::command]

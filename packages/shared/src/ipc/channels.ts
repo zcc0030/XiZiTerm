@@ -48,6 +48,10 @@ export const IPC_CHANNELS = {
   VAULT_INIT: 'vault:init',
   VAULT_UNLOCK: 'vault:unlock',
   VAULT_LOCK: 'vault:lock',
+  VAULT_LOGOUT: 'vault:logout',
+  VAULT_SELECT_ACCOUNT: 'vault:select-account',
+  VAULT_RENAME_ACCOUNT: 'vault:rename-account',
+  VAULT_DELETE_ACCOUNT: 'vault:delete-account',
   VAULT_GET_DATA: 'vault:get-data',
   VAULT_SAVE_GROUP: 'vault:save-group',
   VAULT_DELETE_GROUP: 'vault:delete-group',
@@ -109,9 +113,24 @@ export interface ActionResult<T = void> {
 export interface XiZiTermApi {
   vault: {
     getStatus: () => Promise<VaultStatus>;
-    initialize: (masterPassword: string) => Promise<ActionResult<VaultData>>;
-    unlock: (masterPassword: string) => Promise<ActionResult<VaultData>>;
+    initialize: (
+      masterPassword: string,
+      accountName?: string
+    ) => Promise<ActionResult<VaultData>>;
+    unlock: (
+      masterPassword: string,
+      accountId?: string
+    ) => Promise<ActionResult<VaultData>>;
     lock: () => Promise<ActionResult>;
+    logout: () => Promise<ActionResult<VaultStatus>>;
+    selectAccount: (
+      accountId: string | null
+    ) => Promise<ActionResult<VaultStatus>>;
+    renameAccount: (
+      accountId: string,
+      newName: string
+    ) => Promise<ActionResult<VaultStatus>>;
+    deleteAccount: (accountId: string) => Promise<ActionResult<VaultStatus>>;
     getData: () => Promise<ActionResult<VaultData>>;
     saveGroup: (input: HostGroupInput) => Promise<ActionResult<HostGroup>>;
     deleteGroup: (groupId: string) => Promise<ActionResult>;

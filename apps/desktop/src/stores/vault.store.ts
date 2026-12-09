@@ -14,9 +14,17 @@ import {
   type VaultStatus,
 } from '@xiziterm/shared';
 
+export type LockScreenIntent =
+  | 'unlock'
+  | 'accounts'
+  | 'create-local'
+  | 'restore-cloud'
+  | null;
+
 interface VaultStoreState {
   loading: boolean;
   status: VaultStatus | null;
+  lockScreenIntent: LockScreenIntent;
   syncStatus: SyncStatusInfo | null;
   syncStateSeq: number;
   groups: HostGroup[];
@@ -26,15 +34,33 @@ interface VaultStoreState {
   selectedGroupId: string | 'ALL' | 'UNGROUPED';
   searchQuery: string;
 
+  setLockScreenIntent: (intent: LockScreenIntent) => void;
   loadStatus: () => Promise<void>;
   loadSyncStatus: () => Promise<void>;
   setSyncStatus: (info: SyncStatusInfo | null) => void;
-  initializeVault: (masterPassword: string) => Promise<{ ok: boolean; error?: string }>;
-  unlockVault: (masterPassword: string) => Promise<{ ok: boolean; error?: string }>;
+  initializeVault: (
+    masterPassword: string,
+    accountName?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  unlockVault: (
+    masterPassword: string,
+    accountId?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   restoreVaultFromCloud: (
     payload: SyncRestorePayload
   ) => Promise<{ ok: boolean; error?: string }>;
   lockVault: () => Promise<void>;
+  logoutVault: (intent?: LockScreenIntent) => Promise<void>;
+  selectAccount: (
+    accountId: string | null
+  ) => Promise<{ ok: boolean; error?: string }>;
+  renameAccount: (
+    accountId: string,
+    newName: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteAccount: (
+    accountId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   refreshData: () => Promise<void>;
   saveGroup: (input: HostGroupInput) => Promise<{ ok: boolean; data?: HostGroup; error?: string }>;
   deleteGroup: (groupId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -74,6 +100,7 @@ function applyVaultData(data: VaultData) {
 export const useVaultStore = create<VaultStoreState>((set, get) => ({
   loading: true,
   status: null,
+  lockScreenIntent: null,
   syncStatus: null,
   syncStateSeq: 0,
   groups: [],
@@ -82,6 +109,8 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   preferences: fallbackPreferences,
   selectedGroupId: 'ALL',
   searchQuery: '',
+
+  setLockScreenIntent: (lockScreenIntent) => set({ lockScreenIntent }),
 
   loadStatus: async () => {
     set({ loading: true });
@@ -132,22 +161,39 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  initializeVault: async (masterPassword) => {
-    const res = await window.xiziterm.vault.initialize(masterPassword);
+  initializeVault: async (masterPassword, accountName) => {
+    const res = await window.xiziterm.vault.initialize(
+      masterPassword,
+      accountName
+    );
     if (res.ok && res.data) {
       const status = await window.xiziterm.vault.getStatus();
-      set({ status, syncStateSeq: 0, ...applyVaultData(res.data) });
+      set({
+        status,
+        lockScreenIntent: null,
+        syncStateSeq: 0,
+        selectedGroupId: 'ALL',
+        searchQuery: '',
+        ...applyVaultData(res.data),
+      });
       void get().loadSyncStatus();
       return { ok: true };
     }
     return { ok: false, error: res.error ?? '初始化失败' };
   },
 
-  unlockVault: async (masterPassword) => {
-    const res = await window.xiziterm.vault.unlock(masterPassword);
+  unlockVault: async (masterPassword, accountId) => {
+    const res = await window.xiziterm.vault.unlock(masterPassword, accountId);
     if (res.ok && res.data) {
       const status = await window.xiziterm.vault.getStatus();
-      set({ status, ...applyVaultData(res.data) });
+      set({
+        status,
+        lockScreenIntent: null,
+        syncStateSeq: 0,
+        selectedGroupId: 'ALL',
+        searchQuery: '',
+        ...applyVaultData(res.data),
+      });
       void get().loadSyncStatus();
       return { ok: true };
     }
@@ -158,7 +204,14 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     const res = await window.xiziterm.sync.restoreVault(payload);
     if (res.ok && res.data) {
       const status = await window.xiziterm.vault.getStatus();
-      set({ status, ...applyVaultData(res.data) });
+      set({
+        status,
+        lockScreenIntent: null,
+        syncStateSeq: 0,
+        selectedGroupId: 'ALL',
+        searchQuery: '',
+        ...applyVaultData(res.data),
+      });
       void get().loadSyncStatus();
       return { ok: true };
     }
@@ -170,6 +223,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     const status = await window.xiziterm.vault.getStatus();
     set({
       status,
+      lockScreenIntent: 'unlock',
       syncStatus: null,
       syncStateSeq: 0,
       groups: [],
@@ -179,6 +233,65 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       selectedGroupId: 'ALL',
       searchQuery: '',
     });
+  },
+
+  logoutVault: async (intent = 'accounts') => {
+    const res = await window.xiziterm.vault.logout();
+    const status =
+      res.ok && res.data ? res.data : await window.xiziterm.vault.getStatus();
+    set({
+      status,
+      lockScreenIntent: intent,
+      syncStatus: null,
+      syncStateSeq: 0,
+      groups: [],
+      hosts: [],
+      snippets: [],
+      preferences: fallbackPreferences,
+      selectedGroupId: 'ALL',
+      searchQuery: '',
+    });
+  },
+
+  selectAccount: async (accountId) => {
+    const res = await window.xiziterm.vault.selectAccount(accountId);
+    if (res.ok && res.data) {
+      set({
+        status: res.data,
+        lockScreenIntent: accountId ? 'unlock' : 'accounts',
+        syncStatus: null,
+        syncStateSeq: 0,
+        groups: [],
+        hosts: [],
+        snippets: [],
+        preferences: fallbackPreferences,
+      });
+      return { ok: true };
+    }
+    return { ok: false, error: res.error ?? '切换账户失败' };
+  },
+
+  renameAccount: async (accountId, newName) => {
+    const res = await window.xiziterm.vault.renameAccount(accountId, newName);
+    if (res.ok && res.data) {
+      set({ status: res.data });
+      return { ok: true };
+    }
+    return { ok: false, error: res.error ?? '重命名账户失败' };
+  },
+
+  deleteAccount: async (accountId) => {
+    const res = await window.xiziterm.vault.deleteAccount(accountId);
+    if (res.ok && res.data) {
+      const nextStatus = res.data;
+      set({
+        status: nextStatus,
+        lockScreenIntent:
+          nextStatus.accounts.length === 0 ? 'create-local' : 'accounts',
+      });
+      return { ok: true };
+    }
+    return { ok: false, error: res.error ?? '移除账户失败' };
   },
 
   refreshData: async () => {

@@ -111,10 +111,24 @@ export interface VaultData {
   preferences: UserPreferences;
 }
 
+export interface VaultAccountInfo {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt: number;
+  syncEnabled: boolean;
+  syncProvider?: 'webdav' | 'self-hosted' | null;
+  syncUsername?: string;
+  syncTarget?: string;
+}
+
 export interface VaultStatus {
   initialized: boolean;
   unlocked: boolean;
   vaultDir: string;
+  activeAccountId: string | null;
+  activeAccountName: string | null;
+  accounts: VaultAccountInfo[];
   deviceId?: string;
   kdfAlgorithm?: string;
   kdfIterations?: number;

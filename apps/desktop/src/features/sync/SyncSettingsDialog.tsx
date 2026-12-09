@@ -13,6 +13,7 @@ import {
   KeyRound,
   Loader2,
   LogIn,
+  LogOut,
   RefreshCw,
   Server,
   ShieldCheck,
@@ -24,6 +25,7 @@ import { ModalDialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useVaultStore } from '@/stores/vault.store';
+import { useTerminalStore } from '@/stores/terminal.store';
 
 interface SyncSettingsDialogProps {
   open: boolean;
@@ -80,9 +82,12 @@ export function SyncSettingsDialog({
   onClose,
   onOpenGuide,
 }: SyncSettingsDialogProps) {
+  const vaultStatus = useVaultStore((s) => s.status);
   const syncStatus = useVaultStore((s) => s.syncStatus);
   const loadSyncStatus = useVaultStore((s) => s.loadSyncStatus);
   const refreshData = useVaultStore((s) => s.refreshData);
+  const logoutVault = useVaultStore((s) => s.logoutVault);
+  const resetAllTabs = useTerminalStore((s) => s.resetAll);
 
   const [providerTab, setProviderTab] =
     React.useState<SyncProviderType>('webdav');
@@ -516,6 +521,32 @@ export function SyncSettingsDialog({
           </>
         ) : (
           <>
+            {/* Multi-Account Anti-Confusion Guidance Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs">
+              <div className="min-w-0 flex-1 leading-relaxed text-slate-200">
+                <div className="font-semibold text-cyan-300">
+                  当前账户：{vaultStatus?.activeAccountName ?? '默认账户'}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-300">
+                  在此绑定会将<strong>当前账户</strong>与远端同步合并。若您希望<strong>保留当前本地账户不变，并另外拉取云端账户并存切换</strong>（或一开始误选了新建本地账户），请点击右侧按钮退出去恢复独立账户。
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  onClose();
+                  resetAllTabs();
+                  void logoutVault('restore-cloud');
+                }}
+                className="shrink-0"
+              >
+                <LogOut className="h-3.5 w-3.5 text-cyan-400" />
+                退出并恢复独立云端账户
+              </Button>
+            </div>
+
             {/* Top Provider Mode Switcher: WebDAV vs Self-Hosted VPS */}
             <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-slate-950/80 p-1 text-xs">
               <button
