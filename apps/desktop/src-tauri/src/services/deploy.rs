@@ -64,6 +64,10 @@ const EMBEDDED_BUNDLE_FILES: &[(&str, &str)] = &[
         include_str!("../../../../../packages/shared/src/types/sync.ts"),
     ),
     (
+        "packages/shared/src/types/updater.ts",
+        include_str!("../../../../../packages/shared/src/types/updater.ts"),
+    ),
+    (
         "packages/shared/src/types/vault.ts",
         include_str!("../../../../../packages/shared/src/types/vault.ts"),
     ),

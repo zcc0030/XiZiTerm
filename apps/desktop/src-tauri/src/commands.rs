@@ -10,6 +10,7 @@ use crate::services::{
     sftp::SftpService,
     ssh::SshService,
     sync::{unwrap_force_full, SyncService},
+    updater::{emit_progress as emit_updater_progress, open_external_url, UpdaterService},
     vault::VaultService,
 };
 
@@ -21,6 +22,7 @@ pub struct AppState {
     pub monitor: MonitorService,
     pub sync: SyncService,
     pub deploy: DeployService,
+    pub updater: UpdaterService,
 }
 
 async fn teardown_active_sessions(state: &AppState) {
@@ -818,6 +820,66 @@ pub async fn sync_one_click_deploy(
 ) -> Result<ActionResult<SyncOneClickDeployResult>, String> {
     Ok(match state.deploy.one_click_deploy(&app, payload).await {
         Ok(res) => ActionResult::ok(res),
+        Err(e) => ActionResult::err(e),
+    })
+}
+
+// --- App Runtime Info, About & Self-Updater Commands ---
+
+#[tauri::command]
+pub async fn app_get_info(state: State<'_, AppState>) -> Result<AppRuntimeInfo, String> {
+    Ok(state.updater.get_runtime_info())
+}
+
+#[tauri::command]
+pub async fn app_check_update(
+    state: State<'_, AppState>,
+) -> Result<ActionResult<AppUpdateCheckResult>, String> {
+    Ok(match state.updater.check_update().await {
+        Ok(res) => ActionResult::ok(res),
+        Err(e) => ActionResult::err(e),
+    })
+}
+
+#[tauri::command]
+pub async fn app_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ActionResult<()>, String> {
+    let prepared = match state.updater.prepare_update(&app).await {
+        Ok(p) => p,
+        Err(e) => return Ok(ActionResult::err(e)),
+    };
+
+    emit_updater_progress(
+        &app,
+        "restarting",
+        "更新包已准备就绪，正在安全关闭连接并重启应用完成升级...",
+        None,
+        None,
+        Some(100.0),
+    );
+
+    teardown_active_sessions(&state).await;
+    state.vault.lock().await;
+
+    if let Err(e) = state.updater.spawn_prepared_restart(prepared) {
+        return Ok(ActionResult::err(e));
+    }
+
+    let app_for_exit = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(380)).await;
+        app_for_exit.exit(0);
+    });
+
+    Ok(ActionResult::ok_unit())
+}
+
+#[tauri::command]
+pub async fn app_open_external_url(url: String) -> Result<ActionResult<()>, String> {
+    Ok(match open_external_url(&url) {
+        Ok(()) => ActionResult::ok_unit(),
         Err(e) => ActionResult::err(e),
     })
 }

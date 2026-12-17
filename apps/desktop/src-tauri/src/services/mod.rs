@@ -6,5 +6,6 @@ pub mod secret_store;
 pub mod sftp;
 pub mod ssh;
 pub mod sync;
+pub mod updater;
 pub mod vault;
 pub mod webdav;

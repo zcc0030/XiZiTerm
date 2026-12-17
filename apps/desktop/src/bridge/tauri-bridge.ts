@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   IPC_CHANNELS,
+  type AppUpdateProgressEvent,
   type HostMetricsSnapshot,
   type MonitorErrorEvent,
   type SftpTransferProgressEvent,
@@ -197,6 +198,17 @@ const tauriApi: XiZiTermApi = {
     onDeployLog: (listener) =>
       subscribeEvent<SyncDeployLogEvent>(
         IPC_CHANNELS.SYNC_DEPLOY_LOG,
+        listener
+      ),
+  },
+  app: {
+    getInfo: () => invoke('app_get_info'),
+    checkUpdate: () => invoke('app_check_update'),
+    installUpdate: () => invoke('app_install_update'),
+    openExternalUrl: (url) => invoke('app_open_external_url', { url }),
+    onUpdateProgress: (listener) =>
+      subscribeEvent<AppUpdateProgressEvent>(
+        IPC_CHANNELS.APP_UPDATE_PROGRESS,
         listener
       ),
   },

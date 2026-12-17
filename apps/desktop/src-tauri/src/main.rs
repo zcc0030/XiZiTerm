@@ -7,7 +7,7 @@ mod services;
 use commands::AppState;
 use services::{
     deploy::DeployService, local_pty::LocalPtyService, monitor::MonitorService, sftp::SftpService,
-    ssh::SshService, sync::SyncService, vault::VaultService,
+    ssh::SshService, sync::SyncService, updater::UpdaterService, vault::VaultService,
 };
 use tauri::{Manager, RunEvent};
 
@@ -19,6 +19,7 @@ fn main() {
     let monitor = MonitorService::new();
     let sync = SyncService::new();
     let deploy = DeployService::new();
+    let updater = UpdaterService::new();
 
     let app_state = AppState {
         vault: vault.clone(),
@@ -28,12 +29,16 @@ fn main() {
         monitor,
         sync: sync.clone(),
         deploy,
+        updater,
     };
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
         .setup(move |app| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_title(&format!("XiZiTerm v{}", env!("CARGO_PKG_VERSION")));
+            }
             sync.spawn_auto_push_watcher(app.handle().clone(), vault.clone());
             Ok(())
         })
@@ -89,6 +94,10 @@ fn main() {
             commands::sync_get_deploy_templates,
             commands::sync_export_deploy_bundle,
             commands::sync_one_click_deploy,
+            commands::app_get_info,
+            commands::app_check_update,
+            commands::app_install_update,
+            commands::app_open_external_url,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to initialize XiZiTerm Tauri application");

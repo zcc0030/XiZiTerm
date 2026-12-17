@@ -1,7 +1,14 @@
 import * as React from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Loader2 } from 'lucide-react';
 import type { HostConfig, SyncProviderType } from '@xiziterm/shared';
 import { useVaultStore } from '@/stores/vault.store';
+import { useTerminalStore } from '@/stores/terminal.store';
+import {
+  FALLBACK_APP_VERSION,
+  useAppInfoStore,
+  type SettingsTabId,
+} from '@/stores/app.store';
 import { VaultLockScreen } from '@/features/lock/VaultLockScreen';
 import { HostSidebar } from '@/features/hosts/HostSidebar';
 import { HostFormDialog } from '@/features/hosts/HostFormDialog';
@@ -43,6 +50,11 @@ export function App() {
   const loadSyncStatus = useVaultStore((s) => s.loadSyncStatus);
   const setSyncStatus = useVaultStore((s) => s.setSyncStatus);
   const refreshData = useVaultStore((s) => s.refreshData);
+  const tabs = useTerminalStore((s) => s.tabs);
+  const activeTabId = useTerminalStore((s) => s.activeTabId);
+  const appInfo = useAppInfoStore((s) => s.info);
+  const loadAppInfo = useAppInfoStore((s) => s.loadInfo);
+  const checkForUpdates = useAppInfoStore((s) => s.checkForUpdates);
 
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
   const [sidebarWidth, setSidebarWidth] = React.useState<number>(
@@ -54,6 +66,8 @@ export function App() {
     null
   );
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] =
+    React.useState<SettingsTabId>('preferences');
   const [syncSettingsOpen, setSyncSettingsOpen] = React.useState(false);
   const [syncGuideOpen, setSyncGuideOpen] = React.useState(false);
   const [prefillSyncUrl, setPrefillSyncUrl] = React.useState<
@@ -65,7 +79,39 @@ export function App() {
 
   React.useEffect(() => {
     void loadStatus();
-  }, [loadStatus]);
+    void loadAppInfo();
+    const timer = window.setTimeout(() => {
+      void checkForUpdates({ silent: true });
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [loadStatus, loadAppInfo, checkForUpdates]);
+
+  React.useEffect(() => {
+    const ver = appInfo?.version ?? FALLBACK_APP_VERSION;
+    const baseTitle = ver ? `XiZiTerm v${ver}` : 'XiZiTerm';
+    let fullTitle = baseTitle;
+    if (status?.unlocked) {
+      const accLabel = status.activeAccountName ?? '默认账户';
+      const activeTab = tabs.find((t) => t.tabId === activeTabId);
+      fullTitle = activeTab
+        ? `${baseTitle} — ${accLabel} · ${activeTab.title}`
+        : `${baseTitle} — ${accLabel}`;
+    }
+    document.title = fullTitle;
+    try {
+      void getCurrentWindow()
+        .setTitle(fullTitle)
+        .catch(() => {});
+    } catch {
+      // ignore outside Tauri webview
+    }
+  }, [
+    appInfo?.version,
+    status?.unlocked,
+    status?.activeAccountName,
+    tabs,
+    activeTabId,
+  ]);
 
   React.useEffect(() => {
     const off = window.xiziterm.sync.onStateChanged((payload) => {
@@ -159,6 +205,11 @@ export function App() {
     }
   };
 
+  const handleOpenSettings = (tab: SettingsTabId = 'preferences') => {
+    setSettingsInitialTab(tab);
+    setSettingsOpen(true);
+  };
+
   return (
     <div className="flex h-full w-full overflow-hidden bg-theme-base text-theme-primary">
       <HostSidebar
@@ -167,7 +218,7 @@ export function App() {
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         onAddHost={handleOpenAddHost}
         onEditHost={handleOpenEditHost}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={handleOpenSettings}
         onOpenSyncSettings={handleOpenSyncEntry}
       />
 
@@ -190,7 +241,10 @@ export function App() {
         />
       )}
 
-      <TerminalWorkspace onAddHost={() => handleOpenAddHost(null)} />
+      <TerminalWorkspace
+        onAddHost={() => handleOpenAddHost(null)}
+        onOpenSettings={handleOpenSettings}
+      />
 
       <HostFormDialog
         open={hostModalOpen}
@@ -201,6 +255,7 @@ export function App() {
 
       <SettingsDialog
         open={settingsOpen}
+        initialTab={settingsInitialTab}
         onClose={() => setSettingsOpen(false)}
       />
 

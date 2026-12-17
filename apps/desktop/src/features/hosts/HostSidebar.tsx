@@ -33,6 +33,11 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useVaultStore } from '@/stores/vault.store';
 import { useTerminalStore } from '@/stores/terminal.store';
+import {
+  FALLBACK_APP_VERSION,
+  useAppInfoStore,
+  type SettingsTabId,
+} from '@/stores/app.store';
 
 interface HostSidebarProps {
   collapsed: boolean;
@@ -40,7 +45,7 @@ interface HostSidebarProps {
   onToggleCollapse: () => void;
   onAddHost: (defaultGroupId?: string | null) => void;
   onEditHost: (host: HostConfig) => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (tab?: SettingsTabId) => void;
   onOpenSyncSettings: () => void;
 }
 
@@ -91,6 +96,10 @@ export function HostSidebar({
   const splitPane = useTerminalStore((s) => s.splitPane);
   const splitLocalPane = useTerminalStore((s) => s.splitLocalPane);
   const resetAllTabs = useTerminalStore((s) => s.resetAll);
+  const appInfo = useAppInfoStore((s) => s.info);
+  const updateCheck = useAppInfoStore((s) => s.updateCheck);
+  const versionText = appInfo?.version ?? FALLBACK_APP_VERSION;
+  const hasNewUpdate = Boolean(updateCheck?.hasUpdate);
 
   const [creatingGroup, setCreatingGroup] = React.useState(false);
   const [newGroupName, setNewGroupName] = React.useState('');
@@ -315,11 +324,20 @@ export function HostSidebar({
           </button>
           <button
             type="button"
-            onClick={onOpenSettings}
-            title="终端设置"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-theme-muted hover:bg-theme-hover hover:text-theme-primary"
+            onClick={() =>
+              onOpenSettings(hasNewUpdate ? 'update' : 'preferences')
+            }
+            title={
+              hasNewUpdate
+                ? `设置 · 发现新版本 v${updateCheck?.latestVersion}（当前 v${versionText}）`
+                : `终端设置 · 关于与软件升级 (v${versionText})`
+            }
+            className="relative flex h-8 w-8 items-center justify-center rounded-lg text-theme-muted hover:bg-theme-hover hover:text-theme-primary"
           >
             <Settings className="h-4 w-4" />
+            {hasNewUpdate && (
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-theme-online animate-pulse" />
+            )}
           </button>
           <button
             type="button"
@@ -348,17 +366,46 @@ export function HostSidebar({
       className="flex h-full shrink-0 flex-col border-r border-theme-border bg-theme-sidebar"
     >
       {/* Brand Header */}
-      <div className="flex items-center justify-between border-b border-theme-border px-3.5 py-2.5">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-theme-accent/35 bg-theme-accent-soft text-theme-accent">
+      <div className="flex items-center justify-between gap-1.5 border-b border-theme-border px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-theme-accent/35 bg-theme-accent-soft text-theme-accent">
             <Terminal className="h-4 w-4" />
           </div>
-          <div>
-            <div className="text-sm font-bold tracking-tight text-theme-primary">
-              XiZiTerm
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-bold tracking-tight text-theme-primary">
+                XiZiTerm
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenSettings(hasNewUpdate ? 'update' : 'about')
+                }
+                title={
+                  hasNewUpdate
+                    ? `当前版本 v${versionText} · 发现新版本 v${updateCheck?.latestVersion}（点击立即升级）`
+                    : `当前版本 v${versionText}${
+                        appInfo?.installChannelLabel
+                          ? ` · ${appInfo.installChannelLabel}`
+                          : ''
+                      }（点击查看关于或检查更新）`
+                }
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none transition-colors ${
+                  hasNewUpdate
+                    ? 'border-theme-online/55 bg-theme-online-soft text-theme-online hover:opacity-90'
+                    : 'border-theme-accent/35 bg-theme-accent-soft/80 text-theme-accent hover:border-theme-accent/65'
+                }`}
+              >
+                <span>v{versionText}</span>
+                {hasNewUpdate && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-theme-online animate-pulse" />
+                )}
+              </button>
             </div>
-            <div className="text-[10px] text-theme-online">
-              E2EE Vault Unlocked
+            <div className="truncate text-[10px] text-theme-online">
+              {hasNewUpdate
+                ? `可升级至 v${updateCheck?.latestVersion}`
+                : 'E2EE Vault Unlocked'}
             </div>
           </div>
         </div>
@@ -366,7 +413,7 @@ export function HostSidebar({
           type="button"
           onClick={onToggleCollapse}
           title="收起侧边栏"
-          className="rounded-md p-1.5 text-theme-muted hover:bg-theme-hover hover:text-theme-primary"
+          className="shrink-0 rounded-md p-1.5 text-theme-muted hover:bg-theme-hover hover:text-theme-primary"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
@@ -1057,12 +1104,15 @@ export function HostSidebar({
       <div className="flex items-center justify-between gap-1 px-2 py-2">
         <button
           type="button"
-          onClick={onOpenSettings}
-          title="打开终端偏好设置"
-          className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-theme-muted transition-colors hover:bg-theme-hover hover:text-theme-primary"
+          onClick={() => onOpenSettings('preferences')}
+          title="打开设置（外观与终端 / 软件升级 / 关于本软件）"
+          className="relative inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-theme-muted transition-colors hover:bg-theme-hover hover:text-theme-primary"
         >
           <Settings className="h-3.5 w-3.5 shrink-0" />
           <span>{width >= 295 ? '终端设置' : '设置'}</span>
+          {hasNewUpdate && (
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-theme-online animate-pulse" />
+          )}
         </button>
         <div className="flex min-w-0 items-center gap-1">
           <button

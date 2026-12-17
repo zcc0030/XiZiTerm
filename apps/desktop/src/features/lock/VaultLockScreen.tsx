@@ -25,7 +25,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useVaultStore } from '@/stores/vault.store';
+import { FALLBACK_APP_VERSION, useAppInfoStore } from '@/stores/app.store';
 import { ThemeDropdown } from '@/features/theme/ThemeSwitcher';
+import { StandaloneAboutUpdateDialog } from '@/features/settings/AboutAndUpdatePanel';
 
 type ScreenView = 'unlock' | 'accounts' | 'create-local' | 'restore-cloud';
 
@@ -112,6 +114,14 @@ export function VaultLockScreen() {
   const selectAccount = useVaultStore((s) => s.selectAccount);
   const renameAccount = useVaultStore((s) => s.renameAccount);
   const deleteAccount = useVaultStore((s) => s.deleteAccount);
+  const appInfo = useAppInfoStore((s) => s.info);
+  const updateCheck = useAppInfoStore((s) => s.updateCheck);
+  const versionText = appInfo?.version ?? FALLBACK_APP_VERSION;
+  const hasNewUpdate = Boolean(updateCheck?.hasUpdate);
+  const [aboutModalOpen, setAboutModalOpen] = React.useState(false);
+  const [aboutModalTab, setAboutModalTab] = React.useState<'update' | 'about'>(
+    'about'
+  );
 
   const accounts = status?.accounts ?? [];
   const hasAccounts = accounts.length > 0;
@@ -388,8 +398,30 @@ export function VaultLockScreen() {
 
   return (
     <div className="relative flex h-full w-full items-center justify-center overflow-y-auto bg-theme-base p-6 text-theme-primary">
-      {/* Top-right Theme Switcher */}
-      <div className="absolute right-5 top-4 z-20">
+      {/* Top-right Version Pill & Theme Switcher */}
+      <div className="absolute right-5 top-4 z-20 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setAboutModalTab(hasNewUpdate ? 'update' : 'about');
+            setAboutModalOpen(true);
+          }}
+          title="查看关于本软件与检查版本更新"
+          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-mono text-xs font-medium transition-colors ${
+            hasNewUpdate
+              ? 'border-theme-online/55 bg-theme-online-soft text-theme-online hover:opacity-90'
+              : 'border-theme-border bg-theme-sidebar/90 text-theme-muted hover:border-theme-accent/55 hover:text-theme-accent'
+          }`}
+        >
+          <span>v{versionText}</span>
+          {hasNewUpdate ? (
+            <span className="rounded bg-theme-online px-1.5 py-0.5 font-sans text-[10px] font-semibold leading-none text-black">
+              可升级 v{updateCheck?.latestVersion}
+            </span>
+          ) : (
+            <span className="font-sans text-[11px]">关于 / 升级</span>
+          )}
+        </button>
         <ThemeDropdown />
       </div>
 
@@ -434,6 +466,24 @@ export function VaultLockScreen() {
             <h1 className="text-xl font-bold tracking-tight text-theme-primary">
               XiZiTerm
             </h1>
+            <button
+              type="button"
+              onClick={() => {
+                setAboutModalTab(hasNewUpdate ? 'update' : 'about');
+                setAboutModalOpen(true);
+              }}
+              title="点击查看软件版本信息或检查升级"
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-semibold transition-colors ${
+                hasNewUpdate
+                  ? 'border-theme-online/55 bg-theme-online-soft text-theme-online'
+                  : 'border-theme-accent/40 bg-theme-accent-soft text-theme-accent hover:border-theme-accent'
+              }`}
+            >
+              <span>v{versionText}</span>
+              {hasNewUpdate && (
+                <span className="h-1.5 w-1.5 rounded-full bg-theme-online animate-pulse" />
+              )}
+            </button>
           </div>
           <p className="mt-1.5 text-xs text-theme-muted">
             {view === 'accounts'
@@ -1169,6 +1219,12 @@ export function VaultLockScreen() {
           </>
         )}
       </div>
+
+      <StandaloneAboutUpdateDialog
+        open={aboutModalOpen}
+        initialTab={aboutModalTab}
+        onClose={() => setAboutModalOpen(false)}
+      />
     </div>
   );
 }

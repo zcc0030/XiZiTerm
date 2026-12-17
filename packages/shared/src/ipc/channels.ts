@@ -42,6 +42,11 @@ import type {
   SyncWebDavTestPayload,
   SyncWebDavTestResult,
 } from '../types/sync.js';
+import type {
+  AppRuntimeInfo,
+  AppUpdateCheckResult,
+  AppUpdateProgressEvent,
+} from '../types/updater.js';
 
 export const IPC_CHANNELS = {
   VAULT_STATUS: 'vault:status',
@@ -102,6 +107,7 @@ export const IPC_CHANNELS = {
   SYNC_EXPORT_DEPLOY_BUNDLE: 'sync:export-deploy-bundle',
   SYNC_ONE_CLICK_DEPLOY: 'sync:one-click-deploy',
   SYNC_DEPLOY_LOG: 'sync:deploy-log',
+  APP_UPDATE_PROGRESS: 'app:update-progress',
 } as const;
 
 export interface ActionResult<T = void> {
@@ -275,5 +281,14 @@ export interface XiZiTermApi {
       payload: SyncOneClickDeployPayload
     ) => Promise<ActionResult<SyncOneClickDeployResult>>;
     onDeployLog: (listener: (event: SyncDeployLogEvent) => void) => () => void;
+  };
+  app: {
+    getInfo: () => Promise<AppRuntimeInfo>;
+    checkUpdate: () => Promise<ActionResult<AppUpdateCheckResult>>;
+    installUpdate: () => Promise<ActionResult>;
+    openExternalUrl: (url: string) => Promise<ActionResult>;
+    onUpdateProgress: (
+      listener: (event: AppUpdateProgressEvent) => void
+    ) => () => void;
   };
 }

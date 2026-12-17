@@ -17,6 +17,11 @@ import { LOCAL_HOST_ID, type SplitDirection } from '@xiziterm/shared';
 import { Button } from '@/components/ui/button';
 import { useVaultStore } from '@/stores/vault.store';
 import { findPaneById, useTerminalStore } from '@/stores/terminal.store';
+import {
+  FALLBACK_APP_VERSION,
+  useAppInfoStore,
+  type SettingsTabId,
+} from '@/stores/app.store';
 import { SplitPaneRenderer } from './SplitPaneRenderer';
 import { SftpPanel } from '@/features/sftp/SftpPanel';
 import { CockpitPanel } from '@/features/monitor/CockpitPanel';
@@ -66,12 +71,20 @@ function persistNumber(key: string, value: number): void {
 
 interface TerminalWorkspaceProps {
   onAddHost: () => void;
+  onOpenSettings: (tab?: SettingsTabId) => void;
 }
 
-export function TerminalWorkspace({ onAddHost }: TerminalWorkspaceProps) {
+export function TerminalWorkspace({
+  onAddHost,
+  onOpenSettings,
+}: TerminalWorkspaceProps) {
   const hosts = useVaultStore((s) => s.hosts);
   const preferences = useVaultStore((s) => s.preferences);
   const updatePreferences = useVaultStore((s) => s.updatePreferences);
+  const appInfo = useAppInfoStore((s) => s.info);
+  const updateCheck = useAppInfoStore((s) => s.updateCheck);
+  const versionText = appInfo?.version ?? FALLBACK_APP_VERSION;
+  const hasNewUpdate = Boolean(updateCheck?.hasUpdate);
 
   const tabs = useTerminalStore((s) => s.tabs);
   const activeTabId = useTerminalStore((s) => s.activeTabId);
@@ -249,15 +262,42 @@ export function TerminalWorkspace({ onAddHost }: TerminalWorkspaceProps) {
   if (tabs.length === 0) {
     return (
       <div className="relative flex flex-1 flex-col items-center justify-center overflow-y-auto bg-theme-base p-8 text-center">
-        <div className="absolute right-4 top-3">
+        <div className="absolute right-4 top-3 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenSettings(hasNewUpdate ? 'update' : 'about')}
+            title="点击查看关于本软件或检查版本更新"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-mono text-xs font-medium transition-colors ${
+              hasNewUpdate
+                ? 'border-theme-online/55 bg-theme-online-soft text-theme-online hover:opacity-90'
+                : 'border-theme-border bg-theme-elevated/80 text-theme-muted hover:border-theme-accent/55 hover:text-theme-accent'
+            }`}
+          >
+            <span>XiZiTerm v{versionText}</span>
+            {hasNewUpdate && (
+              <span className="rounded bg-theme-online px-1.5 py-0.5 font-sans text-[10px] font-semibold leading-none text-black">
+                可升级 v{updateCheck?.latestVersion}
+              </span>
+            )}
+          </button>
           <ThemeDropdown />
         </div>
         <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-theme-accent/35 bg-theme-accent-soft text-theme-accent">
           <Terminal className="h-8 w-8" />
         </div>
-        <h2 className="text-lg font-semibold text-theme-primary">
-          欢迎使用 XiZiTerm
-        </h2>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <h2 className="text-lg font-semibold text-theme-primary">
+            欢迎使用 XiZiTerm
+          </h2>
+          <button
+            type="button"
+            onClick={() => onOpenSettings(hasNewUpdate ? 'update' : 'about')}
+            className="rounded-md border border-theme-accent/40 bg-theme-accent-soft px-2 py-0.5 font-mono text-xs font-semibold text-theme-accent transition-colors hover:border-theme-accent"
+            title="点击查看软件信息与版本更新"
+          >
+            v{versionText}
+          </button>
+        </div>
         <p className="mt-1.5 max-w-md text-xs leading-relaxed text-theme-muted">
           内置跨平台本地终端与零知识加密远程 SSH 会话。支持多标签页、左右/上下分屏、座舱监控与终端内搜索。
         </p>
@@ -576,6 +616,27 @@ export function TerminalWorkspace({ onAddHost }: TerminalWorkspaceProps) {
 
           {/* Theme Switcher Menu */}
           <ThemeDropdown compact />
+
+          {/* Top-Right Version Badge */}
+          <button
+            type="button"
+            onClick={() => onOpenSettings(hasNewUpdate ? 'update' : 'about')}
+            title={
+              hasNewUpdate
+                ? `当前版本 v${versionText} · 发现新版本 v${updateCheck?.latestVersion}（点击立即升级）`
+                : `XiZiTerm v${versionText} · 点击查看关于本软件与软件升级`
+            }
+            className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded border px-2 font-mono text-[11px] font-semibold transition-colors ${
+              hasNewUpdate
+                ? 'border-theme-online/55 bg-theme-online-soft text-theme-online hover:opacity-90'
+                : 'border-theme-border bg-theme-elevated/70 text-theme-muted hover:border-theme-accent/60 hover:text-theme-accent'
+            }`}
+          >
+            <span>v{versionText}</span>
+            {hasNewUpdate && (
+              <span className="h-1.5 w-1.5 rounded-full bg-theme-online animate-pulse" />
+            )}
+          </button>
         </div>
       </div>
 

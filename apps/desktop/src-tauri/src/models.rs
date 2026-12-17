@@ -10,6 +10,7 @@ pub const IPC_EVENT_MONITOR_SAMPLE: &str = "monitor:sample";
 pub const IPC_EVENT_MONITOR_ERROR: &str = "monitor:error";
 pub const IPC_EVENT_SYNC_STATE: &str = "sync:state-event";
 pub const IPC_EVENT_DEPLOY_LOG: &str = "sync:deploy-log";
+pub const IPC_EVENT_APP_UPDATE_PROGRESS: &str = "app:update-progress";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -796,4 +797,61 @@ pub struct SyncOneClickDeployResult {
     pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+}
+
+// --- App Runtime Info & Self-Updater Models ---
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRuntimeInfo {
+    pub app_name: String,
+    pub version: String,
+    pub os: String,
+    pub arch: String,
+    pub install_channel: String,
+    pub install_channel_label: String,
+    pub exe_path: String,
+    pub repo_url: String,
+    pub releases_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_manager_command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub install_channel: String,
+    pub install_channel_label: String,
+    pub update_strategy: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_manager_command: Option<String>,
+    pub release_title: String,
+    pub release_notes: String,
+    pub release_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_download_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateProgressEvent {
+    pub phase: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downloaded_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent: Option<f64>,
 }

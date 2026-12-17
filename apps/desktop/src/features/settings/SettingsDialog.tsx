@@ -1,14 +1,20 @@
 import * as React from 'react';
-import { Palette, ShieldCheck } from 'lucide-react';
+import { ArrowUpCircle, Info, Palette, ShieldCheck } from 'lucide-react';
 import type { TerminalCursorStyle } from '@xiziterm/shared';
 import { ModalDialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useVaultStore } from '@/stores/vault.store';
+import { useAppInfoStore, type SettingsTabId } from '@/stores/app.store';
 import { ThemeGridSelector } from '@/features/theme/ThemeSwitcher';
+import {
+  AboutSoftwareSection,
+  SoftwareUpdateSection,
+} from './AboutAndUpdatePanel';
 
 interface SettingsDialogProps {
   open: boolean;
+  initialTab?: SettingsTabId;
   onClose: () => void;
 }
 
@@ -19,11 +25,18 @@ const FONT_PRESETS = [
   "Consolas, 'Courier New', monospace",
 ];
 
-export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
+export function SettingsDialog({
+  open,
+  initialTab = 'preferences',
+  onClose,
+}: SettingsDialogProps) {
   const preferences = useVaultStore((s) => s.preferences);
   const status = useVaultStore((s) => s.status);
   const updatePreferences = useVaultStore((s) => s.updatePreferences);
+  const appInfo = useAppInfoStore((s) => s.info);
+  const updateCheck = useAppInfoStore((s) => s.updateCheck);
 
+  const [activeTab, setActiveTab] = React.useState<SettingsTabId>(initialTab);
   const [fontFamily, setFontFamily] = React.useState(preferences.fontFamily);
   const [fontSize, setFontSize] = React.useState(preferences.fontSize);
   const [lineHeight, setLineHeight] = React.useState(preferences.lineHeight);
@@ -44,6 +57,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
 
   React.useEffect(() => {
     if (!open) return;
+    setActiveTab(initialTab);
     setFontFamily(preferences.fontFamily);
     setFontSize(preferences.fontSize);
     setLineHeight(preferences.lineHeight);
@@ -53,7 +67,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
     setRightClickDirectPaste(preferences.rightClickAction === 'paste');
     setAutoReconnectPrompt(preferences.autoReconnectPrompt);
     setScrollback(preferences.scrollback);
-  }, [open, preferences]);
+  }, [open, initialTab, preferences]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,10 +90,79 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
     <ModalDialog
       open={open}
       onClose={onClose}
-      title="主题外观与终端偏好设置"
-      description="主题切换实时同步至应用 UI 与所有终端窗格；终端参数加密保存于本地保险库"
+      title={`XiZiTerm 设置${appInfo?.version ? ` · v${appInfo.version}` : ''}`}
+      description="外观与终端偏好、智能渠道自动升级（Scoop / Homebrew / GitHub）及软件详情"
       className="max-w-2xl"
     >
+      <div className="mb-4 grid grid-cols-3 gap-1 rounded-lg border border-theme-border bg-theme-input p-1 text-xs">
+        <button
+          type="button"
+          onClick={() => setActiveTab('preferences')}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition-colors ${
+            activeTab === 'preferences'
+              ? 'bg-theme-accent-soft text-theme-accent'
+              : 'text-theme-muted hover:text-theme-primary'
+          }`}
+        >
+          <Palette className="h-3.5 w-3.5 shrink-0" />
+          <span>外观与终端</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('update')}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition-colors ${
+            activeTab === 'update'
+              ? 'bg-theme-accent-soft text-theme-accent'
+              : 'text-theme-muted hover:text-theme-primary'
+          }`}
+        >
+          <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
+          <span>软件升级</span>
+          {updateCheck?.hasUpdate && (
+            <span className="rounded-full bg-theme-online px-1.5 py-0.5 text-[10px] font-semibold leading-none text-black">
+              v{updateCheck.latestVersion}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('about')}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition-colors ${
+            activeTab === 'about'
+              ? 'bg-theme-accent-soft text-theme-accent'
+              : 'text-theme-muted hover:text-theme-primary'
+          }`}
+        >
+          <Info className="h-3.5 w-3.5 shrink-0" />
+          <span>关于本软件</span>
+        </button>
+      </div>
+
+      {activeTab === 'update' && (
+        <div className="space-y-4">
+          <SoftwareUpdateSection />
+          <div className="flex justify-end border-t border-theme-border pt-3">
+            <Button type="button" variant="secondary" onClick={onClose}>
+              关闭
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'about' && (
+        <div className="space-y-4">
+          <AboutSoftwareSection
+            onSwitchToUpdateTab={() => setActiveTab('update')}
+          />
+          <div className="flex justify-end border-t border-theme-border pt-3">
+            <Button type="button" variant="secondary" onClick={onClose}>
+              关闭
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'preferences' && (
       <form onSubmit={handleSave} className="space-y-4">
         {/* 7-Theme Visual Switcher */}
         <div className="space-y-2">
@@ -254,6 +337,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
           <Button type="submit">保存设置</Button>
         </div>
       </form>
+      )}
     </ModalDialog>
   );
 }
