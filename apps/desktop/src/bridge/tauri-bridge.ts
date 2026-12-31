@@ -182,9 +182,19 @@ const tauriApi: XiZiTermApi = {
     bindToken: (payload) => invoke('sync_bind_token', { payload }),
     testWebdav: (payload) => invoke('sync_test_webdav', { payload }),
     bindWebdav: (payload) => invoke('sync_bind_webdav', { payload }),
+    testGist: (payload) => invoke('sync_test_gist', { payload }),
+    bindGist: (payload) => invoke('sync_bind_gist', { payload }),
+    detectLocalCloudDirs: () => invoke('sync_detect_local_cloud_dirs'),
+    pickLocalSyncDir: () => invoke('sync_pick_local_dir'),
+    testLocalDir: (localDir) => invoke('sync_test_local_dir', { localDir }),
+    bindLocalDir: (payload) => invoke('sync_bind_local_dir', { payload }),
+    toggleTarget: (targetId, enabled) =>
+      invoke('sync_toggle_target', { targetId, enabled }),
+    removeTarget: (targetId) => invoke('sync_remove_target', { targetId }),
     syncNow: (options) => invoke('sync_now', { options: options ?? null }),
     updateOptions: (patch) => invoke('sync_update_options', { patch }),
-    getToken: () => invoke('sync_get_token'),
+    getToken: (targetId) =>
+      invoke('sync_get_token', { targetId: targetId ?? null }),
     disconnect: () => invoke('sync_disconnect'),
     restoreVault: (payload) => invoke('sync_restore_vault', { payload }),
     onStateChanged: (listener) =>

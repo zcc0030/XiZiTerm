@@ -60,12 +60,31 @@ export interface SyncPushResponse {
 
 export type SyncRuntimeState = 'idle' | 'syncing' | 'synced' | 'error';
 
+export interface SyncTargetStatusInfo {
+  id: string;
+  name: string;
+  enabled: boolean;
+  provider: SyncProviderType;
+  serverUrl: string;
+  username: string;
+  webdavRemoteDir?: string;
+  gistId?: string | null;
+  proxyUrl?: string | null;
+  lastServerSeq: number;
+  lastSyncedAt: number | null;
+  hasToken: boolean;
+  state: SyncRuntimeState;
+  lastError: string | null;
+}
+
 export interface SyncStatusInfo {
   enabled: boolean;
   provider: SyncProviderType;
   serverUrl: string;
   username: string;
   webdavRemoteDir?: string;
+  gistId?: string | null;
+  proxyUrl?: string | null;
   lastServerSeq: number;
   lastSyncedAt: number | null;
   autoSyncOnUnlock: boolean;
@@ -75,6 +94,7 @@ export interface SyncStatusInfo {
   lastError: string | null;
   hasToken: boolean;
   stateSeq?: number;
+  targets: SyncTargetStatusInfo[];
 }
 
 export interface SyncRunResult {
@@ -142,7 +162,58 @@ export interface SyncRestorePayload {
   password?: string;
   token?: string;
   webdavRemoteDir?: string;
+  gistId?: string;
+  proxyUrl?: string;
+  localDir?: string;
   masterPassword: string;
+}
+
+export type GistSyncProvider = 'gitee-gist' | 'github-gist';
+
+export interface SyncGistTestPayload {
+  provider: GistSyncProvider;
+  token: string;
+  gistId?: string;
+  proxyUrl?: string;
+}
+
+export interface SyncGistTestResult {
+  username: string;
+  gistId: string | null;
+  gistUrl: string | null;
+  hasVaultFile: boolean;
+  updatedAt?: string | null;
+  message: string;
+}
+
+export interface SyncGistBindPayload {
+  provider: GistSyncProvider;
+  token: string;
+  gistId?: string;
+  proxyUrl?: string;
+  masterPassword?: string;
+}
+
+export interface DetectedCloudFolder {
+  id: string;
+  label: string;
+  suggestedPath: string;
+  hasExistingVault: boolean;
+}
+
+export interface SyncLocalDirTestResult {
+  normalizedPath: string;
+  dirExists: boolean;
+  writable: boolean;
+  hasVaultFile: boolean;
+  conflictFileCount: number;
+  detectedProviderLabel: string;
+  message: string;
+}
+
+export interface SyncLocalDirBindPayload {
+  localDir: string;
+  masterPassword?: string;
 }
 
 export interface SyncDeployTemplates {

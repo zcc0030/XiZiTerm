@@ -64,13 +64,18 @@ jobs:
 
       - name: Package macOS DMG & ZIP
         if: startsWith(matrix.platform, 'mac-')
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
         run: |
           (cd apps/desktop && npx tauri build --target ${{ matrix.rust_target }} --bundles dmg,app)
           VERSION=$(node -p "require('./package.json').version")
           ARCH=$( [ "${{ matrix.rust_target }}" = "aarch64-apple-darwin" ] && echo "arm64" || echo "x64" )
+          APP_PATH="apps/desktop/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/XiZiTerm.app"
+          codesign --verify --deep --strict "$APP_PATH" || codesign --force --deep --sign - "$APP_PATH"
+          codesign -dv --verbose=2 "$APP_PATH"
           mkdir -p apps/desktop/release
           cp apps/desktop/src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg "apps/desktop/release/XiZiTerm-${VERSION}-${ARCH}.dmg"
-          ditto -c -k --sequesterRsrc --keepParent "apps/desktop/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/XiZiTerm.app" "apps/desktop/release/XiZiTerm-${VERSION}-${ARCH}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "apps/desktop/release/XiZiTerm-${VERSION}-${ARCH}.zip"
 
       - name: Package Linux DEB & AppImage
         if: matrix.platform == 'linux'
@@ -110,4 +115,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body: |
+            > **macOS 安装提示**：推荐使用 Homebrew 一键安装（自动清除浏览器隔离标记）：
+            > `brew tap zcc0030/tap && brew install --cask xiziterm`
+            > 若通过 Chrome / Safari 直接下载 `.dmg`，拖入「应用程序」后首次打开如提示 **“XiZiTerm.app 已损坏，无法打开”**（未公证应用的 Gatekeeper 隔离拦截），请在终端执行：
+            > `sudo xattr -cr /Applications/XiZiTerm.app`
           files: release-assets/*

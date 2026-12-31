@@ -1,3 +1,5 @@
+import type { SyncProviderType } from '../crypto/constants.js';
+
 export interface SyncableRecord {
   id: string;
   createdAt: number;
@@ -117,9 +119,10 @@ export interface VaultAccountInfo {
   createdAt: number;
   lastUsedAt: number;
   syncEnabled: boolean;
-  syncProvider?: 'webdav' | 'self-hosted' | null;
+  syncProvider?: SyncProviderType | null;
   syncUsername?: string;
   syncTarget?: string;
+  syncTargetCount?: number;
 }
 
 export interface VaultStatus {

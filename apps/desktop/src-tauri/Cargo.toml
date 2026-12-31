@@ -1,6 +1,6 @@
 [package]
 name = "xiziterm"
-version = "0.2.3"
+version = "0.2.4"
 description = "XiZiTerm - Self-hosted Zero-Knowledge E2EE Cross-platform SSH Terminal & SFTP Manager"
 authors = ["zcc0030 <50785866+zcc0030@users.noreply.github.com>"]
 license = "MIT"
@@ -39,7 +39,7 @@ portable-pty = "0.9.0"
 sysinfo = "0.40.4"
 
 # Cloud Sync & WebDAV Client (pure Rust rustls-tls with ring)
-reqwest = { version = "0.12.15", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12.15", default-features = false, features = ["json", "rustls-tls", "socks"] }
 url = "2.5"
 urlencoding = "2.1"
 regex = "1.11"

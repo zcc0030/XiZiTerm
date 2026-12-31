@@ -1,6 +1,8 @@
 pub mod crypto;
 pub mod deploy;
+pub mod gist;
 pub mod local_pty;
+pub mod local_sync;
 pub mod monitor;
 pub mod secret_store;
 pub mod sftp;

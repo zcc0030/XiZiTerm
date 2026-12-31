@@ -432,10 +432,12 @@ done\n\
 sleep 0.4\n\
 HOMEBREW_NO_AUTO_UPDATE=1 {} upgrade --cask xiziterm >> \"$LOG\" 2>&1 || {} reinstall --cask xiziterm >> \"$LOG\" 2>&1\n\
 /usr/bin/xattr -cr {} 2>/dev/null || true\n\
+/usr/bin/codesign --force --deep --sign - {} 2>/dev/null || true\n\
 /usr/bin/open {}\n\
 rm -f \"$0\"\n",
             escape_sh_single_quoted(&brew_bin),
             escape_sh_single_quoted(&brew_bin),
+            escape_sh_single_quoted(&app_bundle.to_string_lossy()),
             escape_sh_single_quoted(&app_bundle.to_string_lossy()),
             escape_sh_single_quoted(&app_bundle.to_string_lossy()),
         );
@@ -780,6 +782,7 @@ if mv {target} {backup} >> \"$LOG\" 2>&1; then\n\
   fi\n\
 fi\n\
 /usr/bin/xattr -cr {target} 2>/dev/null || true\n\
+/usr/bin/codesign --force --deep --sign - {target} 2>/dev/null || true\n\
 /usr/bin/open {target}\n\
 rm -rf {staging} 2>/dev/null || true\n\
 rm -f \"$0\"\n",

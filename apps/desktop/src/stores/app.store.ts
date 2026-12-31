@@ -10,7 +10,7 @@ declare const __APP_VERSION__: string | undefined;
 export const FALLBACK_APP_VERSION: string =
   typeof __APP_VERSION__ === 'string' && __APP_VERSION__
     ? __APP_VERSION__
-    : '0.2.3';
+    : '0.2.4';
 
 export type SettingsTabId = 'preferences' | 'update' | 'about';
 

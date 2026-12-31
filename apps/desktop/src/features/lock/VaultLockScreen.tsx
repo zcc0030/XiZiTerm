@@ -6,6 +6,7 @@ import {
   CloudDownload,
   Eye,
   EyeOff,
+  FolderOpen,
   HardDrive,
   HelpCircle,
   KeyRound,
@@ -20,7 +21,11 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import type { SyncProviderType, VaultAccountInfo } from '@xiziterm/shared';
+import type {
+  DetectedCloudFolder,
+  SyncProviderType,
+  VaultAccountInfo,
+} from '@xiziterm/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -90,10 +95,39 @@ function renderAccountSyncBadge(acc: VaultAccountInfo) {
   if (!acc.syncEnabled) {
     return <Badge variant="default">本地独立账户</Badge>;
   }
+  if ((acc.syncTargetCount ?? 0) > 1) {
+    return (
+      <Badge variant="emerald">
+        {acc.syncTargetCount} 端冗余同步
+        {acc.syncUsername ? ` · ${acc.syncUsername}` : ''}
+      </Badge>
+    );
+  }
   if (acc.syncProvider === 'webdav') {
     return (
       <Badge variant="emerald">
         WebDAV 同步{acc.syncUsername ? ` · ${acc.syncUsername}` : ''}
+      </Badge>
+    );
+  }
+  if (acc.syncProvider === 'gitee-gist') {
+    return (
+      <Badge variant="emerald">
+        Gitee 云同步{acc.syncUsername ? ` · ${acc.syncUsername}` : ''}
+      </Badge>
+    );
+  }
+  if (acc.syncProvider === 'github-gist') {
+    return (
+      <Badge variant="cyan">
+        GitHub 云同步{acc.syncUsername ? ` · ${acc.syncUsername}` : ''}
+      </Badge>
+    );
+  }
+  if (acc.syncProvider === 'local-dir') {
+    return (
+      <Badge variant="emerald">
+        云盘目录同步{acc.syncUsername ? ` · ${acc.syncUsername}` : ''}
       </Badge>
     );
   }
@@ -175,6 +209,22 @@ export function VaultLockScreen() {
     null
   );
   const [detectedShares, setDetectedShares] = React.useState<string[]>([]);
+  const [restoreGistId, setRestoreGistId] = React.useState('');
+  const [restoreProxyUrl, setRestoreProxyUrl] = React.useState('');
+  const [restoreLocalDir, setRestoreLocalDir] = React.useState('');
+  const [detectedCloudDirs, setDetectedCloudDirs] = React.useState<
+    DetectedCloudFolder[]
+  >([]);
+
+  React.useEffect(() => {
+    if (view === 'restore-cloud' && restoreProvider === 'local-dir') {
+      void window.xiziterm.sync.detectLocalCloudDirs().then((res) => {
+        if (res.ok && res.data) {
+          setDetectedCloudDirs(res.data);
+        }
+      });
+    }
+  }, [view, restoreProvider]);
 
   // Account management state (inline rename & inline delete confirmation)
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
@@ -246,6 +296,61 @@ export function VaultLockScreen() {
     }
   };
 
+  const handleTestRestoreGist = async () => {
+    if (restoreProvider !== 'gitee-gist' && restoreProvider !== 'github-gist') {
+      return;
+    }
+    if (!vpsToken.trim()) {
+      setError('请先输入私人令牌 (PAT)');
+      return;
+    }
+    setTestingWebdav(true);
+    setError(null);
+    setWebdavTestHint(null);
+    try {
+      const res = await window.xiziterm.sync.testGist({
+        provider: restoreProvider,
+        token: vpsToken.trim(),
+        gistId: restoreGistId.trim() || undefined,
+        proxyUrl:
+          restoreProvider === 'github-gist'
+            ? restoreProxyUrl.trim() || undefined
+            : undefined,
+      });
+      if (!res.ok || !res.data) {
+        setError(res.error ?? '检测 Gist 备份失败');
+        return;
+      }
+      if (res.data.gistId && !restoreGistId.trim()) {
+        setRestoreGistId(res.data.gistId);
+      }
+      setWebdavTestHint(res.data.message);
+    } finally {
+      setTestingWebdav(false);
+    }
+  };
+
+  const handleTestRestoreLocalDir = async (dirOverride?: string) => {
+    const target = (dirOverride ?? restoreLocalDir).trim();
+    if (!target) {
+      setError('请先选择或输入本地云盘同步目录');
+      return;
+    }
+    setTestingWebdav(true);
+    setError(null);
+    setWebdavTestHint(null);
+    try {
+      const res = await window.xiziterm.sync.testLocalDir(target);
+      if (!res.ok || !res.data) {
+        setError(res.error ?? '检测本地同步目录失败');
+        return;
+      }
+      setWebdavTestHint(`${res.data.detectedProviderLabel} · ${res.data.message}`);
+    } finally {
+      setTestingWebdav(false);
+    }
+  };
+
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -265,29 +370,52 @@ export function VaultLockScreen() {
       try {
         const customName = accountName.trim() || undefined;
         const res =
-          restoreProvider === 'webdav'
+          restoreProvider === 'gitee-gist' || restoreProvider === 'github-gist'
             ? await restoreVaultFromCloud({
                 accountName: customName,
-                provider: 'webdav',
-                serverUrl: webdavUrl,
-                webdavRemoteDir: webdavDir,
-                mode: 'password',
-                username: vpsUsername,
-                password: vpsPassword,
+                provider: restoreProvider,
+                serverUrl: '',
+                mode: 'token',
+                token: vpsToken.trim(),
+                gistId: restoreGistId.trim() || undefined,
+                proxyUrl:
+                  restoreProvider === 'github-gist'
+                    ? restoreProxyUrl.trim() || undefined
+                    : undefined,
                 masterPassword: password,
               })
-            : await restoreVaultFromCloud({
-                accountName: customName,
-                provider: 'self-hosted',
-                serverUrl,
-                mode: restoreAuthMode,
-                username:
-                  restoreAuthMode === 'password' ? vpsUsername : undefined,
-                password:
-                  restoreAuthMode === 'password' ? vpsPassword : undefined,
-                token: restoreAuthMode === 'token' ? vpsToken : undefined,
-                masterPassword: password,
-              });
+            : restoreProvider === 'local-dir'
+              ? await restoreVaultFromCloud({
+                  accountName: customName,
+                  provider: 'local-dir',
+                  serverUrl: restoreLocalDir.trim(),
+                  localDir: restoreLocalDir.trim(),
+                  mode: 'token',
+                  masterPassword: password,
+                })
+              : restoreProvider === 'webdav'
+                ? await restoreVaultFromCloud({
+                    accountName: customName,
+                    provider: 'webdav',
+                    serverUrl: webdavUrl,
+                    webdavRemoteDir: webdavDir,
+                    mode: 'password',
+                    username: vpsUsername,
+                    password: vpsPassword,
+                    masterPassword: password,
+                  })
+                : await restoreVaultFromCloud({
+                    accountName: customName,
+                    provider: 'self-hosted',
+                    serverUrl,
+                    mode: restoreAuthMode,
+                    username:
+                      restoreAuthMode === 'password' ? vpsUsername : undefined,
+                    password:
+                      restoreAuthMode === 'password' ? vpsPassword : undefined,
+                    token: restoreAuthMode === 'token' ? vpsToken : undefined,
+                    masterPassword: password,
+                  });
         if (!res.ok) {
           setError(res.error ?? '云端恢复失败');
         }
@@ -810,43 +938,199 @@ export function VaultLockScreen() {
               {/* Cloud Restore Connection Fields */}
               {view === 'restore-cloud' && (
                 <div className="space-y-3 rounded-xl border border-theme-border bg-theme-elevated/45 p-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-theme-primary">
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-theme-primary">
                       云端存储类型
                     </span>
-                    <div className="inline-flex rounded-md border border-theme-border bg-theme-input p-0.5 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRestoreProvider('webdav');
-                          setError(null);
-                        }}
-                        className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
-                          restoreProvider === 'webdav'
-                            ? 'bg-theme-accent-soft text-theme-accent'
-                            : 'text-theme-muted hover:text-theme-primary'
-                        }`}
-                      >
-                        WebDAV 网盘
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRestoreProvider('self-hosted');
-                          setError(null);
-                        }}
-                        className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
-                          restoreProvider === 'self-hosted'
-                            ? 'bg-theme-accent-soft text-theme-accent'
-                            : 'text-theme-muted hover:text-theme-primary'
-                        }`}
-                      >
-                        自托管 VPS
-                      </button>
+                    <div className="grid grid-cols-5 gap-1 rounded-md border border-theme-border bg-theme-input p-0.5 text-[11px]">
+                      {(
+                        [
+                          { id: 'gitee-gist', label: 'Gitee' },
+                          { id: 'github-gist', label: 'GitHub' },
+                          { id: 'local-dir', label: '云盘目录' },
+                          { id: 'webdav', label: 'WebDAV' },
+                          { id: 'self-hosted', label: '自建 VPS' },
+                        ] as const
+                      ).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setRestoreProvider(item.id);
+                            setError(null);
+                            setWebdavTestHint(null);
+                          }}
+                          className={`truncate rounded px-1.5 py-1 font-medium transition-colors ${
+                            restoreProvider === item.id
+                              ? 'bg-theme-accent-soft text-theme-accent'
+                              : 'text-theme-muted hover:text-theme-primary'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
-                  {restoreProvider === 'webdav' ? (
+                  {restoreProvider === 'gitee-gist' ||
+                  restoreProvider === 'github-gist' ? (
+                    <div className="space-y-2.5">
+                      <div className="space-y-1">
+                        <label className="text-xs text-theme-primary">
+                          {restoreProvider === 'gitee-gist'
+                            ? 'Gitee 私人令牌 (PAT)'
+                            : 'GitHub Personal Access Token (PAT)'}
+                        </label>
+                        <Input
+                          type="password"
+                          value={vpsToken}
+                          onChange={(e) => setVpsToken(e.target.value)}
+                          placeholder={
+                            restoreProvider === 'gitee-gist'
+                              ? '粘贴 Gitee 令牌（gists 权限）'
+                              : 'ghp_...（gist 权限）'
+                          }
+                          className="font-mono text-xs"
+                          required
+                          disabled={submitting}
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div
+                          className={`space-y-1 ${
+                            restoreProvider === 'gitee-gist'
+                              ? 'sm:col-span-2'
+                              : ''
+                          }`}
+                        >
+                          <label className="text-xs text-theme-primary">
+                            Gist ID / 链接（可选，留空自动检索）
+                          </label>
+                          <Input
+                            value={restoreGistId}
+                            onChange={(e) => setRestoreGistId(e.target.value)}
+                            placeholder="留空自动查找包含备份的 Gist"
+                            className="font-mono text-xs"
+                            disabled={submitting}
+                          />
+                        </div>
+                        {restoreProvider === 'github-gist' && (
+                          <div className="space-y-1">
+                            <label className="text-xs text-theme-primary">
+                              可选本地代理
+                            </label>
+                            <Input
+                              value={restoreProxyUrl}
+                              onChange={(e) =>
+                                setRestoreProxyUrl(e.target.value)
+                              }
+                              placeholder="http://127.0.0.1:7890"
+                              className="font-mono text-xs"
+                              disabled={submitting}
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={testingWebdav || submitting}
+                          onClick={() => void handleTestRestoreGist()}
+                        >
+                          {testingWebdav && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          检测云端备份
+                        </Button>
+                      </div>
+                      {webdavTestHint && (
+                        <div className="rounded border border-theme-online/35 bg-theme-online-soft px-2.5 py-1.5 text-[11px] text-theme-online">
+                          {webdavTestHint}
+                        </div>
+                      )}
+                    </div>
+                  ) : restoreProvider === 'local-dir' ? (
+                    <div className="space-y-2.5">
+                      {detectedCloudDirs.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {detectedCloudDirs.map((dir) => (
+                            <button
+                              key={dir.id}
+                              type="button"
+                              onClick={() => {
+                                setRestoreLocalDir(dir.suggestedPath);
+                                void handleTestRestoreLocalDir(
+                                  dir.suggestedPath
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-theme-border bg-theme-base px-2 py-0.5 text-[11px] text-theme-primary hover:border-theme-accent"
+                            >
+                              <FolderOpen className="h-3 w-3 text-theme-accent" />
+                              <span>{dir.label}</span>
+                              {dir.hasExistingVault && (
+                                <span className="text-[9px] text-theme-online">
+                                  · 已有备份
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        <label className="text-xs text-theme-primary">
+                          包含 xiziterm-vault.enc.json 的同步目录
+                        </label>
+                        <div className="flex gap-1.5">
+                          <Input
+                            value={restoreLocalDir}
+                            onChange={(e) => setRestoreLocalDir(e.target.value)}
+                            placeholder="D:\夸克网盘\XiZiTerm"
+                            className="font-mono text-xs"
+                            required
+                            disabled={submitting}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={submitting}
+                            onClick={() => {
+                              void window.xiziterm.sync
+                                .pickLocalSyncDir()
+                                .then((res) => {
+                                  if (res.ok && res.data) {
+                                    setRestoreLocalDir(res.data);
+                                    void handleTestRestoreLocalDir(res.data);
+                                  }
+                                });
+                            }}
+                          >
+                            <FolderOpen className="h-3.5 w-3.5" />
+                            浏览
+                          </Button>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={testingWebdav || submitting}
+                        onClick={() => void handleTestRestoreLocalDir()}
+                      >
+                        {testingWebdav && (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        )}
+                        检测本地同步备份
+                      </Button>
+                      {webdavTestHint && (
+                        <div className="rounded border border-theme-online/35 bg-theme-online-soft px-2.5 py-1.5 text-[11px] text-theme-online">
+                          {webdavTestHint}
+                        </div>
+                      )}
+                    </div>
+                  ) : restoreProvider === 'webdav' ? (
                     <>
                       <div className="flex flex-wrap items-center gap-1">
                         <span className="mr-1 text-[11px] text-theme-muted">

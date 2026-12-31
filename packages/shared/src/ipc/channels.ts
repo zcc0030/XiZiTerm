@@ -29,10 +29,16 @@ import type {
   MonitorErrorEvent,
 } from '../types/monitor.js';
 import type {
+  DetectedCloudFolder,
   SyncBindCredentials,
   SyncBindTokenPayload,
   SyncDeployLogEvent,
   SyncDeployTemplates,
+  SyncGistBindPayload,
+  SyncGistTestPayload,
+  SyncGistTestResult,
+  SyncLocalDirBindPayload,
+  SyncLocalDirTestResult,
   SyncOneClickDeployPayload,
   SyncOneClickDeployResult,
   SyncRestorePayload,
@@ -97,6 +103,14 @@ export const IPC_CHANNELS = {
   SYNC_BIND_TOKEN: 'sync:bind-token',
   SYNC_TEST_WEBDAV: 'sync:test-webdav',
   SYNC_BIND_WEBDAV: 'sync:bind-webdav',
+  SYNC_TEST_GIST: 'sync:test-gist',
+  SYNC_BIND_GIST: 'sync:bind-gist',
+  SYNC_DETECT_LOCAL_CLOUD_DIRS: 'sync:detect-local-cloud-dirs',
+  SYNC_PICK_LOCAL_DIR: 'sync:pick-local-dir',
+  SYNC_TEST_LOCAL_DIR: 'sync:test-local-dir',
+  SYNC_BIND_LOCAL_DIR: 'sync:bind-local-dir',
+  SYNC_TOGGLE_TARGET: 'sync:toggle-target',
+  SYNC_REMOVE_TARGET: 'sync:remove-target',
   SYNC_NOW: 'sync:now',
   SYNC_UPDATE_OPTIONS: 'sync:update-options',
   SYNC_GET_TOKEN: 'sync:get-token',
@@ -255,14 +269,34 @@ export interface XiZiTermApi {
     bindWebdav: (
       payload: SyncWebDavBindPayload
     ) => Promise<ActionResult<SyncStatusInfo>>;
+    testGist: (
+      payload: SyncGistTestPayload
+    ) => Promise<ActionResult<SyncGistTestResult>>;
+    bindGist: (
+      payload: SyncGistBindPayload
+    ) => Promise<ActionResult<SyncStatusInfo>>;
+    detectLocalCloudDirs: () => Promise<ActionResult<DetectedCloudFolder[]>>;
+    pickLocalSyncDir: () => Promise<ActionResult<string | null>>;
+    testLocalDir: (
+      localDir: string
+    ) => Promise<ActionResult<SyncLocalDirTestResult>>;
+    bindLocalDir: (
+      payload: SyncLocalDirBindPayload
+    ) => Promise<ActionResult<SyncStatusInfo>>;
+    toggleTarget: (
+      targetId: string,
+      enabled: boolean
+    ) => Promise<ActionResult<SyncStatusInfo>>;
+    removeTarget: (targetId: string) => Promise<ActionResult<SyncStatusInfo>>;
     syncNow: (options?: {
       forceFull?: boolean;
+      targetId?: string;
     }) => Promise<ActionResult<SyncRunResult>>;
     updateOptions: (patch: {
       autoSyncOnUnlock?: boolean;
       autoPushOnChange?: boolean;
     }) => Promise<ActionResult<SyncStatusInfo>>;
-    getToken: () => Promise<ActionResult<string | null>>;
+    getToken: (targetId?: string) => Promise<ActionResult<string | null>>;
     disconnect: () => Promise<ActionResult<SyncStatusInfo>>;
     restoreVault: (
       payload: SyncRestorePayload

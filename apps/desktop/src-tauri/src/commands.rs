@@ -9,7 +9,7 @@ use crate::services::{
     monitor::MonitorService,
     sftp::SftpService,
     ssh::SshService,
-    sync::{unwrap_force_full, SyncService},
+    sync::SyncService,
     updater::{emit_progress as emit_updater_progress, open_external_url, UpdaterService},
     vault::VaultService,
 };
@@ -716,16 +716,130 @@ pub async fn sync_bind_webdav(
 }
 
 #[tauri::command]
+pub async fn sync_test_gist(
+    state: State<'_, AppState>,
+    payload: SyncGistTestPayload,
+) -> Result<ActionResult<SyncGistTestResult>, String> {
+    Ok(match state.sync.test_gist(payload).await {
+        Ok(res) => ActionResult::ok(res),
+        Err(e) => ActionResult::err(e),
+    })
+}
+
+#[tauri::command]
+pub async fn sync_bind_gist(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: SyncGistBindPayload,
+) -> Result<ActionResult<SyncStatusInfo>, String> {
+    Ok(match state.sync.bind_gist(&app, &state.vault, payload).await {
+        Ok(st) => ActionResult::ok(st),
+        Err(e) => ActionResult::err(e),
+    })
+}
+
+#[tauri::command]
+pub async fn sync_detect_local_cloud_dirs() -> Result<ActionResult<Vec<DetectedCloudFolder>>, String>
+{
+    Ok(ActionResult::ok(
+        crate::services::local_sync::detect_local_cloud_folders(),
+    ))
+}
+
+#[tauri::command]
+pub async fn sync_pick_local_dir(app: AppHandle) -> Result<ActionResult<Option<String>>, String> {
+    let picked = tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择本地云盘同步目录（夸克 / 百度 / 阿里云盘 / OneDrive / iCloud 等）")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(folder_obj) = picked else {
+        return Ok(ActionResult::ok(None));
+    };
+    let Some(dir_path) = folder_obj.into_path().ok() else {
+        return Ok(ActionResult::err("无法解析所选目录路径"));
+    };
+    Ok(ActionResult::ok(Some(
+        dir_path.to_string_lossy().to_string(),
+    )))
+}
+
+#[tauri::command]
+pub async fn sync_test_local_dir(
+    state: State<'_, AppState>,
+    local_dir: String,
+) -> Result<ActionResult<SyncLocalDirTestResult>, String> {
+    Ok(match state.sync.test_local_dir(&local_dir).await {
+        Ok(res) => ActionResult::ok(res),
+        Err(e) => ActionResult::err(e),
+    })
+}
+
+#[tauri::command]
+pub async fn sync_bind_local_dir(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: SyncLocalDirBindPayload,
+) -> Result<ActionResult<SyncStatusInfo>, String> {
+    Ok(
+        match state.sync.bind_local_dir(&app, &state.vault, payload).await {
+            Ok(st) => ActionResult::ok(st),
+            Err(e) => ActionResult::err(e),
+        },
+    )
+}
+
+#[tauri::command]
 pub async fn sync_now(
     app: AppHandle,
     state: State<'_, AppState>,
     options: Option<SyncNowOptions>,
 ) -> Result<ActionResult<SyncRunResult>, String> {
-    let force_full = unwrap_force_full(options);
-    Ok(match state.sync.sync_now(&app, &state.vault, force_full).await {
+    Ok(match state.sync.sync_now(&app, &state.vault, options).await {
         Ok(res) => ActionResult::ok(res),
         Err(e) => ActionResult::err(e),
     })
+}
+
+#[tauri::command]
+pub async fn sync_toggle_target(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target_id: String,
+    enabled: bool,
+) -> Result<ActionResult<SyncStatusInfo>, String> {
+    Ok(
+        match state
+            .sync
+            .toggle_target(&app, &state.vault, &target_id, enabled)
+            .await
+        {
+            Ok(st) => ActionResult::ok(st),
+            Err(e) => ActionResult::err(e),
+        },
+    )
+}
+
+#[tauri::command]
+pub async fn sync_remove_target(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target_id: String,
+) -> Result<ActionResult<SyncStatusInfo>, String> {
+    Ok(
+        match state
+            .sync
+            .remove_target(&app, &state.vault, &target_id)
+            .await
+        {
+            Ok(st) => ActionResult::ok(st),
+            Err(e) => ActionResult::err(e),
+        },
+    )
 }
 
 #[tauri::command]
@@ -745,8 +859,11 @@ pub async fn sync_update_options(
 #[tauri::command]
 pub async fn sync_get_token(
     state: State<'_, AppState>,
+    target_id: Option<String>,
 ) -> Result<ActionResult<Option<String>>, String> {
-    Ok(ActionResult::ok(state.sync.get_token(&state.vault).await))
+    Ok(ActionResult::ok(
+        state.sync.get_token(&state.vault, target_id.as_deref()).await,
+    ))
 }
 
 #[tauri::command]

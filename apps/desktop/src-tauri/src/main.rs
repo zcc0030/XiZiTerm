@@ -40,6 +40,7 @@ fn main() {
                 let _ = win.set_title(&format!("XiZiTerm v{}", env!("CARGO_PKG_VERSION")));
             }
             sync.spawn_auto_push_watcher(app.handle().clone(), vault.clone());
+            sync.spawn_local_dir_watcher(app.handle().clone(), vault.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -86,6 +87,14 @@ fn main() {
             commands::sync_bind_token,
             commands::sync_test_webdav,
             commands::sync_bind_webdav,
+            commands::sync_test_gist,
+            commands::sync_bind_gist,
+            commands::sync_detect_local_cloud_dirs,
+            commands::sync_pick_local_dir,
+            commands::sync_test_local_dir,
+            commands::sync_bind_local_dir,
+            commands::sync_toggle_target,
+            commands::sync_remove_target,
             commands::sync_now,
             commands::sync_update_options,
             commands::sync_get_token,

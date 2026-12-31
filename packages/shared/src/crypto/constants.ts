@@ -39,7 +39,28 @@ export interface EncryptedEnvelope extends CipherPayload {
   dirty?: boolean;
 }
 
-export type SyncProviderType = 'self-hosted' | 'webdav';
+export type SyncProviderType =
+  | 'self-hosted'
+  | 'webdav'
+  | 'gitee-gist'
+  | 'github-gist'
+  | 'local-dir';
+
+export interface SyncTargetMeta {
+  id: string;
+  name: string;
+  enabled: boolean;
+  provider: SyncProviderType;
+  serverUrl: string;
+  username: string;
+  webdavRemoteDir?: string;
+  lastEtag?: string | null;
+  gistId?: string | null;
+  proxyUrl?: string | null;
+  lastServerSeq: number;
+  lastSyncedDigest?: string | null;
+  lastSyncedAt: number | null;
+}
 
 export interface SyncConfigMeta {
   enabled: boolean;
@@ -48,10 +69,13 @@ export interface SyncConfigMeta {
   username: string;
   webdavRemoteDir?: string;
   webdavLastEtag?: string | null;
+  gistId?: string | null;
+  proxyUrl?: string | null;
   lastServerSeq: number;
   lastSyncedAt: number | null;
   autoSyncOnUnlock?: boolean;
   autoPushOnChange?: boolean;
+  targets?: SyncTargetMeta[];
 }
 
 export interface VaultMeta {

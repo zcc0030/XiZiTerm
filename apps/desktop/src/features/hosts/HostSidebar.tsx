@@ -269,6 +269,16 @@ export function HostSidebar({
   const isSyncing = syncStatus?.state === 'syncing';
   const isSyncError = syncStatus?.state === 'error';
   const isSyncEnabled = Boolean(syncStatus?.enabled);
+  const enabledTargets = (syncStatus?.targets ?? []).filter((t) => t.enabled);
+  const failedTargetsCount = enabledTargets.filter(
+    (t) => t.state === 'error'
+  ).length;
+  const isPartialDegraded =
+    isSyncEnabled &&
+    enabledTargets.length > 1 &&
+    failedTargetsCount > 0 &&
+    failedTargetsCount < enabledTargets.length &&
+    !isSyncing;
   const currentAccountName = vaultStatus?.activeAccountName ?? '默认账户';
   const savedAccounts = vaultStatus?.accounts ?? [];
 
@@ -531,7 +541,17 @@ export function HostSidebar({
                       <div className="truncate font-medium">{acc.name}</div>
                       <div className="truncate text-[10px] text-theme-muted">
                         {acc.syncEnabled
-                          ? `${acc.syncProvider === 'webdav' ? 'WebDAV' : 'VPS'} 同步`
+                          ? (acc.syncTargetCount ?? 0) > 1
+                            ? `${acc.syncTargetCount} 端冗余 (${acc.syncUsername || '多云同步'})`
+                            : acc.syncProvider === 'webdav'
+                              ? 'WebDAV 同步'
+                              : acc.syncProvider === 'gitee-gist'
+                                ? 'Gitee 同步'
+                                : acc.syncProvider === 'github-gist'
+                                  ? 'GitHub 同步'
+                                  : acc.syncProvider === 'local-dir'
+                                    ? '云盘目录同步'
+                                    : 'VPS 同步'
                           : '本地独立账户'}
                       </div>
                     </div>
@@ -1050,9 +1070,11 @@ export function HostSidebar({
           className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
             isSyncError
               ? 'border-theme-error/45 bg-theme-error-soft text-theme-error'
-              : isSyncEnabled
-                ? 'border-theme-online/40 bg-theme-online-soft text-theme-online hover:border-theme-online/65'
-                : 'border-theme-border bg-theme-elevated/60 text-theme-muted hover:border-theme-accent/50 hover:text-theme-primary'
+              : isPartialDegraded
+                ? 'border-theme-warn/45 bg-theme-warn-soft text-theme-warn'
+                : isSyncEnabled
+                  ? 'border-theme-online/40 bg-theme-online-soft text-theme-online hover:border-theme-online/65'
+                  : 'border-theme-border bg-theme-elevated/60 text-theme-muted hover:border-theme-accent/50 hover:text-theme-primary'
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -1063,23 +1085,41 @@ export function HostSidebar({
             ) : (
               <Cloud
                 className={`h-3.5 w-3.5 shrink-0 ${
-                  isSyncEnabled ? 'text-theme-online' : 'text-theme-muted'
+                  isPartialDegraded
+                    ? 'text-theme-warn'
+                    : isSyncEnabled
+                      ? 'text-theme-online'
+                      : 'text-theme-muted'
                 }`}
               />
             )}
             <div className="min-w-0 truncate">
               <div className="truncate text-[11px] font-medium">
                 {isSyncing
-                  ? 'E2EE 同步中...'
+                  ? enabledTargets.length > 1
+                    ? `多端冗余同步中 (${enabledTargets.length} 节点)...`
+                    : 'E2EE 同步中...'
                   : isSyncError
-                    ? '云同步异常'
-                    : isSyncEnabled
-                      ? `${
-                          syncStatus?.provider === 'webdav'
-                            ? 'WebDAV 已连接'
-                            : 'VPS 云同步'
-                        } (${syncStatus?.username})`
-                      : '配置云同步 (WebDAV / VPS)'}
+                    ? enabledTargets.length > 1
+                      ? `多端同步异常 (0/${enabledTargets.length})`
+                      : '云同步异常'
+                    : isPartialDegraded
+                      ? `冗余同步 (${enabledTargets.length - failedTargetsCount}/${enabledTargets.length} 正常)`
+                      : isSyncEnabled
+                        ? enabledTargets.length > 1
+                          ? `多端冗余已同步 (${enabledTargets.length} 节点)`
+                          : `${
+                              syncStatus?.provider === 'webdav'
+                                ? 'WebDAV 已连接'
+                                : syncStatus?.provider === 'gitee-gist'
+                                  ? 'Gitee 云同步'
+                                  : syncStatus?.provider === 'github-gist'
+                                    ? 'GitHub 云同步'
+                                    : syncStatus?.provider === 'local-dir'
+                                      ? '云盘目录同步'
+                                      : 'VPS 云同步'
+                            }${syncStatus?.username ? ` (${syncStatus.username})` : ''}`
+                        : '配置云同步 (Gitee / GitHub / 网盘 / VPS)'}
               </div>
             </div>
           </div>

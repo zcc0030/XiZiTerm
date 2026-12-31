@@ -90,6 +90,79 @@ fn default_true_opt() -> Option<bool> {
     Some(true)
 }
 
+pub fn default_target_name(provider: &str, server_url: &str, username: &str) -> String {
+    let user = username.trim();
+    match provider {
+        "gitee-gist" => {
+            if !user.is_empty() {
+                format!("Gitee ({user})")
+            } else {
+                "Gitee 代码片段".to_string()
+            }
+        }
+        "github-gist" => {
+            if !user.is_empty() {
+                format!("GitHub ({user})")
+            } else {
+                "GitHub Gist".to_string()
+            }
+        }
+        "local-dir" => {
+            if !user.is_empty() {
+                user.to_string()
+            } else {
+                "本地云盘目录".to_string()
+            }
+        }
+        "webdav" => {
+            let lower = server_url.to_lowercase();
+            if lower.contains("jianguoyun") {
+                "坚果云 WebDAV".to_string()
+            } else if lower.contains(":5244") {
+                "Alist WebDAV".to_string()
+            } else if !user.is_empty() {
+                format!("WebDAV ({user})")
+            } else {
+                "WebDAV 网盘".to_string()
+            }
+        }
+        _ => {
+            if !user.is_empty() {
+                format!("自建 VPS ({user})")
+            } else {
+                "自托管 VPS".to_string()
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTargetMeta {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub provider: String,
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webdav_remote_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_etag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gist_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub last_server_seq: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncConfigMeta {
@@ -105,6 +178,10 @@ pub struct SyncConfigMeta {
     pub webdav_remote_dir: Option<String>,
     #[serde(default)]
     pub webdav_last_etag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gist_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
     #[serde(default)]
     pub last_server_seq: i64,
     #[serde(default)]
@@ -113,6 +190,69 @@ pub struct SyncConfigMeta {
     pub auto_sync_on_unlock: Option<bool>,
     #[serde(default = "default_true_opt", skip_serializing_if = "Option::is_none")]
     pub auto_push_on_change: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<SyncTargetMeta>,
+}
+
+impl SyncConfigMeta {
+    pub fn effective_targets(&self) -> Vec<SyncTargetMeta> {
+        if !self.targets.is_empty() {
+            return self.targets.clone();
+        }
+        if self.enabled && (!self.server_url.trim().is_empty() || self.gist_id.is_some()) {
+            let provider = self
+                .provider
+                .clone()
+                .unwrap_or_else(|| "self-hosted".to_string());
+            let name = default_target_name(&provider, &self.server_url, &self.username);
+            vec![SyncTargetMeta {
+                id: "legacy-primary".to_string(),
+                name,
+                enabled: true,
+                provider,
+                server_url: self.server_url.clone(),
+                username: self.username.clone(),
+                webdav_remote_dir: self.webdav_remote_dir.clone(),
+                last_etag: self.webdav_last_etag.clone(),
+                gist_id: self.gist_id.clone(),
+                proxy_url: self.proxy_url.clone(),
+                last_server_seq: self.last_server_seq,
+                last_synced_digest: None,
+                last_synced_at: self.last_synced_at,
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn sync_summary_from_targets(&mut self) {
+        self.enabled = self.targets.iter().any(|t| t.enabled);
+        let primary = self
+            .targets
+            .iter()
+            .find(|t| t.enabled)
+            .or_else(|| self.targets.first());
+        if let Some(p) = primary {
+            self.provider = Some(p.provider.clone());
+            self.server_url = p.server_url.clone();
+            self.username = p.username.clone();
+            self.webdav_remote_dir = p.webdav_remote_dir.clone();
+            self.webdav_last_etag = p.last_etag.clone();
+            self.gist_id = p.gist_id.clone();
+            self.proxy_url = p.proxy_url.clone();
+            self.last_server_seq = p.last_server_seq;
+            self.last_synced_at = self.targets.iter().filter_map(|t| t.last_synced_at).max();
+        } else {
+            self.enabled = false;
+            self.server_url.clear();
+            self.username.clear();
+            self.webdav_last_etag = None;
+            self.gist_id = None;
+            self.proxy_url = None;
+            self.last_server_seq = 0;
+            self.last_synced_at = None;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,6 +490,8 @@ pub struct VaultAccountInfo {
     pub sync_username: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync_target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_target_count: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -621,6 +763,28 @@ pub struct SyncPushResponse {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SyncTargetStatusInfo {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub provider: String,
+    pub server_url: String,
+    pub username: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub webdav_remote_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gist_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
+    pub last_server_seq: i64,
+    pub last_synced_at: Option<i64>,
+    pub has_token: bool,
+    pub state: String,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SyncStatusInfo {
     pub enabled: bool,
     pub provider: String,
@@ -628,6 +792,10 @@ pub struct SyncStatusInfo {
     pub username: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub webdav_remote_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gist_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
     pub last_server_seq: i64,
     pub last_synced_at: Option<i64>,
     pub auto_sync_on_unlock: bool,
@@ -637,6 +805,7 @@ pub struct SyncStatusInfo {
     pub last_error: Option<String>,
     pub has_token: bool,
     pub state_seq: u64,
+    pub targets: Vec<SyncTargetStatusInfo>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -728,13 +897,76 @@ pub struct SyncRestorePayload {
     pub password: Option<String>,
     pub token: Option<String>,
     pub webdav_remote_dir: Option<String>,
+    pub gist_id: Option<String>,
+    pub proxy_url: Option<String>,
+    pub local_dir: Option<String>,
     pub master_password: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncGistTestPayload {
+    pub provider: String,
+    pub token: String,
+    pub gist_id: Option<String>,
+    pub proxy_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncGistTestResult {
+    pub username: String,
+    pub gist_id: Option<String>,
+    pub gist_url: Option<String>,
+    pub has_vault_file: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncGistBindPayload {
+    pub provider: String,
+    pub token: String,
+    pub gist_id: Option<String>,
+    pub proxy_url: Option<String>,
+    pub master_password: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedCloudFolder {
+    pub id: String,
+    pub label: String,
+    pub suggested_path: String,
+    pub has_existing_vault: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncLocalDirTestResult {
+    pub normalized_path: String,
+    pub dir_exists: bool,
+    pub writable: bool,
+    pub has_vault_file: bool,
+    pub conflict_file_count: usize,
+    pub detected_provider_label: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncLocalDirBindPayload {
+    pub local_dir: String,
+    pub master_password: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncNowOptions {
     pub force_full: Option<bool>,
+    pub target_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

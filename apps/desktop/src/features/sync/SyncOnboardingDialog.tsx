@@ -282,17 +282,17 @@ export function SyncOnboardingDialog({
             }`}
           >
             <div className="flex w-full items-center justify-between gap-1">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
-                <HardDrive className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                WebDAV 网盘
-              </span>
-              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-                免服务器
-              </span>
-            </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
-              无需购买 VPS 和配置 Docker，支持坚果云、NAS、Nextcloud、Alist，1 分钟即可开通。
-            </p>
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                  <HardDrive className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  公有云 / 网盘
+                </span>
+                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                  免服务器
+                </span>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                支持 Gitee、GitHub Gist、夸克/百度/阿里/OneDrive 本地同步目录及坚果云 WebDAV，零成本开通。
+              </p>
           </button>
 
           <button
@@ -342,32 +342,71 @@ export function SyncOnboardingDialog({
           </button>
         </div>
 
-        {/* === MODE 0: WEBDAV SERVERLESS GUIDE === */}
+        {/* === MODE 0: WEBDAV & PUBLIC CLOUD SERVERLESS GUIDE === */}
         {mode === 'webdav' ? (
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4 text-xs">
             <div className="font-semibold text-slate-100">
-              WebDAV 免服务器同步配置步骤（以国内直连最快的「坚果云」为例）
+              免服务器公有云 / 网盘同步（推荐给没有 NAS / VPS 的用户）
             </div>
-            <ol className="list-decimal space-y-2 pl-5 text-[11px] leading-relaxed text-slate-300">
-              <li>
-                登录坚果云网页版 → 点击右上角账户名进入<strong>「账户信息」</strong> → 切换至<strong>「安全选项」</strong>。
-              </li>
-              <li>
-                在底部<strong>「第三方应用管理」</strong>中点击「添加应用」，名称填写 <code className="rounded bg-slate-900 px-1 text-cyan-300">XiZiTerm</code>，点击生成并复制<strong>应用专用密码</strong>。
-              </li>
-              <li>
-                点击下方按钮进入同步设置，选择「坚果云」预设，填入你的坚果云邮箱账号与刚刚生成的<strong>应用密码</strong>即可（同步目录 <code className="rounded bg-slate-900 px-1 text-cyan-300">/XiZiTerm</code> 会通过 WebDAV 自动创建）。
-              </li>
-            </ol>
-            <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-[11px] text-slate-400">
-              同样支持：<strong>Alist / OpenList</strong>（可间接挂载阿里云盘、夸克、百度网盘、OneDrive）、<strong>群晖 / 飞牛 NAS</strong> WebDAV 套件、以及 <strong>Nextcloud / OwnCloud</strong>。
+            <div className="grid grid-cols-2 gap-2.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => onProceedToSyncConfig({ provider: 'gitee-gist' })}
+                className="flex flex-col items-start gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-left transition-colors hover:border-cyan-500/60"
+              >
+                <span className="font-semibold text-cyan-300">
+                  Gitee 私密代码片段（国内直连）
+                </span>
+                <span className="text-slate-400">
+                  免费高速免代理，只需生成一个勾选 gists 权限的私人令牌。
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onProceedToSyncConfig({ provider: 'github-gist' })}
+                className="flex flex-col items-start gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-left transition-colors hover:border-cyan-500/60"
+              >
+                <span className="font-semibold text-cyan-300">
+                  GitHub Secret Gist（开发者首选）
+                </span>
+                <span className="text-slate-400">
+                  支持 PAT 令牌与可选 HTTP/SOCKS5 本地代理，自动发现已有备份。
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onProceedToSyncConfig({ provider: 'local-dir' })}
+                className="flex flex-col items-start gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-left transition-colors hover:border-emerald-500/60"
+              >
+                <span className="font-semibold text-emerald-300">
+                  本地云盘同步目录（夸克 / 百度 / 阿里）
+                </span>
+                <span className="text-slate-400">
+                  直接指向网盘客户端本地同步文件夹，免 API 审核且自动合并冲突副本。
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onProceedToSyncConfig({ provider: 'webdav' })}
+                className="flex flex-col items-start gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-left transition-colors hover:border-emerald-500/60"
+              >
+                <span className="font-semibold text-emerald-300">
+                  坚果云 / NAS WebDAV
+                </span>
+                <span className="text-slate-400">
+                  标准 WebDAV 协议，兼容坚果云、Alist/OpenList、群晖/飞牛 NAS。
+                </span>
+              </button>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-2.5 text-[11px] text-slate-400">
+              同样支持：OneDrive、iCloud Drive、Google Drive 桌面端、Dropbox、Syncthing（均可通过「本地云盘同步目录」实现零知识加密自动同步）。
             </div>
             <div className="flex justify-end pt-1">
               <Button
                 type="button"
-                onClick={() => onProceedToSyncConfig({ provider: 'webdav' })}
+                onClick={() => onProceedToSyncConfig({ provider: 'gitee-gist' })}
               >
-                去配置 WebDAV 账号并开启同步
+                立即去配置公有云 / 网盘同步
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </div>

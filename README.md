@@ -17,7 +17,7 @@
 
 ## 项目简介
 
-**XiZiTerm** 是一款基于 **Tauri v2 + Rust** 打造的超轻量级、注重数据主权与操作体验的跨平台 SSH 终端客户端（支持 **Windows / macOS / Linux**，Windows 绿色压缩包仅 **~3.8 MB**、单文件 `.exe` 仅 **~8.8 MB**）。所有主机凭据、SSH 私钥、快捷命令与偏好设置均在本地通过主密码派生密钥进行 **`AES-256-GCM` 端到端零知识加密（E2EE）**，支持通过 **WebDAV 网盘 / NAS**（免建站）或 **Docker 自托管同步服务端** 在多台设备间安全同步。
+**XiZiTerm** 是一款基于 **Tauri v2 + Rust** 打造的超轻量级、注重数据主权与操作体验的跨平台 SSH 终端客户端（支持 **Windows / macOS / Linux**，Windows 绿色压缩包仅 **~3.8 MB**、单文件 `.exe` 仅 **~8.8 MB**）。所有主机凭据、SSH 私钥、快捷命令与偏好设置均在本地通过主密码派生密钥进行 **`AES-256-GCM` 端到端零知识加密（E2EE）**，支持通过 **WebDAV 网盘 / NAS**、**Gitee / GitHub Gist**、**本地云盘同步目录** 或 **Docker 自托管同步服务端** 进行多端冗余同步。
 
 ### 核心功能
 
@@ -26,8 +26,9 @@
 - **内置可视化 SFTP 文件管理**：直接复用当前 SSH 连接通道，支持面包屑路径跳转、本地文件/文件夹拖拽上传、传输进度展示、`chmod` 八进制/九宫格权限修改，以及远程配置文件在线编辑（`Ctrl+S` 直存）。
 - **无 Agent 实时主机座舱**：无需在目标服务器安装任何监控 Agent，连接后自动通过只读系统接口实时采集并绘制 CPU 仪表盘、系统负载、内存/Swap、网卡上下行速率折线图与磁盘分区占用。
 - **快捷命令库（Snippets）**：支持单行命令与多行运维脚本分类管理，提供「仅输入不回车（便于改参）」与「输入并立即执行」双模式一键下发。
-- **双模零知识云同步（E2EE）**：
+- **全渠道零知识云同步与多端冗余备份（E2EE）**：
   - **免服务器 WebDAV 同步**：原生支持坚果云、飞牛 fnOS、群晖 Synology、Nextcloud、Alist / OpenList 等标准 WebDAV 服务，自动检测 NAS 共享目录权限并通过 ETag 乐观锁防并发冲突。
+  - **公有云代码片段与本地云盘目录**：原生支持 **Gitee Gist**、**GitHub Gist**（支持 HTTP/SOCKS5 代理）以及 **本地云盘同步目录**（iCloud Drive / OneDrive / 坚果云 / Syncthing / 百度网盘同步盘等），并支持单账户同时绑定多个同步节点实现**多端冗余同步**与故障隔离。
   - **自托管 VPS 同步服务端**：内置轻量级 `Fastify + SQLite` Docker 服务端，客户端内提供完整部署指南与 SSH 一键自动部署工具（含端口占用检测，不干扰原服务）。
 - **7 套内置主题配色（UI 与终端完全同步）**：内置 **正常日间 (`light`)**、**现代夜间 (`dark`)**、**多巴胺撞色 (`dopamine`)**、**莫兰迪灰调 (`morandi`)**、**赛博朋克 (`cyberpunk`)**、**复古怀旧 (`retro` / Gruvbox)**、**北欧冰川 (`nordic` / Nord)**，切换时应用面板、监控折线图与所有已打开终端的 16 色 ANSI 调色板实时同步。
 
@@ -84,7 +85,14 @@
 
 > **运行提示**：
 > - **Windows**：推荐使用 `7-Zip` / `Bandizip` 解压 `win-x64.zip` 或使用下方 **Scoop** 安装，可直接免拦截启动；若使用系统自带资源管理器解压后首次打开遇到 SmartScreen 提示，点击「更多信息 → 仍要运行」即可。
-> - **macOS**：推荐使用下方 **Homebrew** 安装（脚本内置自动剥离浏览器隔离标记，装完直接秒开）；若通过浏览器手动下载 `.dmg` 后首次打开提示「已损坏，无法打开」或「无法验证开发者」，在终端执行 `sudo xattr -rd com.apple.quarantine /Applications/XiZiTerm.app` 即可永久正常启动。
+> - **macOS**：推荐使用下方 **Homebrew** 安装（脚本内置自动剥离浏览器隔离标记，装完直接秒开）。由于安装包目前采用 Ad-Hoc 本地签名且未购买 Apple Developer ID 公证，若通过 Chrome / Safari 手动下载 `.dmg` 并拖入「应用程序」后首次打开提示 **“XiZiTerm.app”已损坏，无法打开** 或「无法验证开发者」（这是 macOS Gatekeeper 对浏览器下载文件的 `com.apple.quarantine` 隔离拦截），请在终端执行：
+>   ```bash
+>   sudo xattr -cr /Applications/XiZiTerm.app
+>   ```
+>   若 Apple Silicon 机型仍提示签名异常，可再补一条临时重签名命令：
+>   ```bash
+>   sudo codesign --force --deep --sign - /Applications/XiZiTerm.app
+>   ```
 
 ### Windows 使用 Scoop 一键安装 / 升级 / 卸载
 
@@ -143,13 +151,20 @@ npm run dist:linux  # Linux
 
 ## 云同步配置指南
 
+XiZiTerm 支持 **5 种零知识加密同步渠道**，并且支持在已配置同步后继续 **新增冗余同步节点**（多端冗余同步、故障隔离、两阶段合并收敛）：
+
 ### 方式一：WebDAV 网盘 / NAS 同步（推荐，零运维）
 
 无需购买 VPS：打开客户端左下角 **「配置云同步」** → 选择 **「WebDAV 网盘」**：
 - **坚果云**：在「账户信息 → 安全选项 → 第三方应用管理」生成应用专用密码，填入即可自动创建 `/XiZiTerm/xiziterm-vault.enc.json` 密文包。
 - **飞牛 fnOS / 群晖 NAS**：填入 NAS WebDAV 地址与账号密码后点击「测试 WebDAV 连通性」，客户端会自动列出可用共享目录供一键点选（如 `/共享目录名/XiZiTerm`）。
 
-### 方式二：Docker 自建同步服务端（VPS）
+### 方式二：Gitee / GitHub Gist 与本地云盘目录
+
+- **Gitee 代码片段 / GitHub Gist**：填入具有 Gist 权限的 Personal Access Token（GitHub Gist 支持 HTTP/SOCKS5 代理），客户端自动创建私有密文片段并同步。
+- **本地云盘同步目录**：选择任意受同步软件托管的本地目录（如 OneDrive、iCloud Drive、坚果云、Syncthing），自动原子写入并在发现冲突副本时无损合并清理。
+
+### 方式三：Docker 自建同步服务端（VPS）
 
 服务端仅存储 `AES-256-GCM` 密文信封与序列号，无法解密任何明文凭据。你既可以使用客户端内置向导一键部署，也可以在 VPS 上手动执行：
 

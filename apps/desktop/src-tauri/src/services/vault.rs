@@ -8,9 +8,10 @@ use uuid::Uuid;
 use zeroize::Zeroize;
 
 use crate::models::{
-    CipherPayload, EncryptedEnvelope, HostConfig, HostGroup, HostGroupInput, HostInput, KdfParams,
-    PreferencesPatch, Snippet, SnippetInput, SyncConfigMeta, SyncPushAcceptedItem, UserPreferences,
-    VaultAccountInfo, VaultData, VaultItemsDisk, VaultMeta, VaultStatus,
+    default_target_name, CipherPayload, EncryptedEnvelope, HostConfig, HostGroup, HostGroupInput,
+    HostInput, KdfParams, PreferencesPatch, Snippet, SnippetInput, SyncConfigMeta,
+    SyncPushAcceptedItem, SyncTargetMeta, UserPreferences, VaultAccountInfo, VaultData,
+    VaultItemsDisk, VaultMeta, VaultStatus, WebDavVaultBundle,
 };
 use crate::services::crypto::{
     create_default_kdf_params, create_key_check, decrypt_vault_item, derive_master_key,
@@ -79,6 +80,8 @@ struct VaultAccountEntryDisk {
     pub sync_username: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_target_count: Option<usize>,
 }
 
 impl VaultAccountEntryDisk {
@@ -92,34 +95,95 @@ impl VaultAccountEntryDisk {
             sync_provider: self.sync_provider.clone(),
             sync_username: self.sync_username.clone(),
             sync_target: self.sync_target.clone(),
+            sync_target_count: self.sync_target_count,
+        }
+    }
+
+    fn short_provider_label(provider: &str) -> &'static str {
+        match provider {
+            "gitee-gist" => "Gitee",
+            "github-gist" => "GitHub",
+            "local-dir" => "本地云盘",
+            "webdav" => "WebDAV",
+            _ => "VPS",
+        }
+    }
+
+    fn format_single_target(t: &SyncTargetMeta) -> Option<String> {
+        match t.provider.as_str() {
+            "webdav" => {
+                let dir = t.webdav_remote_dir.as_deref().unwrap_or("/XiZiTerm");
+                Some(format!("{} ({dir})", t.server_url))
+            }
+            "gitee-gist" => Some(format!(
+                "Gitee Gist · {}",
+                t.gist_id.as_deref().unwrap_or(&t.server_url)
+            )),
+            "github-gist" => Some(format!(
+                "GitHub Gist · {}",
+                t.gist_id.as_deref().unwrap_or(&t.server_url)
+            )),
+            "local-dir" => {
+                if t.server_url.is_empty() {
+                    None
+                } else {
+                    Some(t.server_url.clone())
+                }
+            }
+            _ => {
+                if !t.server_url.is_empty() {
+                    Some(t.server_url.clone())
+                } else {
+                    None
+                }
+            }
         }
     }
 
     fn apply_sync_meta(&mut self, sync: &SyncConfigMeta) {
-        self.sync_enabled = sync.enabled;
-        if sync.enabled {
-            let provider = sync
-                .provider
-                .clone()
-                .unwrap_or_else(|| "self-hosted".to_string());
-            self.sync_provider = Some(provider.clone());
-            self.sync_username = if sync.username.trim().is_empty() {
-                None
-            } else {
-                Some(sync.username.trim().to_string())
-            };
-            self.sync_target = if provider == "webdav" {
-                let dir = sync.webdav_remote_dir.as_deref().unwrap_or("/XiZiTerm");
-                Some(format!("{} ({dir})", sync.server_url))
-            } else if !sync.server_url.is_empty() {
-                Some(sync.server_url.clone())
-            } else {
-                None
-            };
-        } else {
+        let enabled_targets: Vec<SyncTargetMeta> = sync
+            .effective_targets()
+            .into_iter()
+            .filter(|t| t.enabled)
+            .collect();
+
+        if enabled_targets.is_empty() {
+            self.sync_enabled = false;
             self.sync_provider = None;
             self.sync_username = None;
             self.sync_target = None;
+            self.sync_target_count = None;
+            return;
+        }
+
+        self.sync_enabled = true;
+        self.sync_target_count = Some(enabled_targets.len());
+
+        if enabled_targets.len() == 1 {
+            let t = &enabled_targets[0];
+            self.sync_provider = Some(t.provider.clone());
+            self.sync_username = if t.username.trim().is_empty() {
+                None
+            } else {
+                Some(t.username.trim().to_string())
+            };
+            self.sync_target = Self::format_single_target(t);
+        } else {
+            self.sync_provider = Some(enabled_targets[0].provider.clone());
+            let mut short_labels: Vec<&str> = Vec::new();
+            for t in &enabled_targets {
+                let lbl = Self::short_provider_label(&t.provider);
+                if !short_labels.contains(&lbl) {
+                    short_labels.push(lbl);
+                }
+            }
+            self.sync_username = Some(short_labels.join(" + "));
+            let names = enabled_targets
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ");
+            self.sync_target = Some(format!("{} 端冗余同步：{names}", enabled_targets.len()));
         }
     }
 }
@@ -177,10 +241,14 @@ pub struct RemoteInitParams {
     pub master_password: String,
     pub kdf: KdfParams,
     pub key_check: CipherPayload,
+    pub target_id: String,
+    pub target_name: String,
     pub provider: String,
     pub server_url: String,
     pub username: String,
     pub webdav_remote_dir: Option<String>,
+    pub gist_id: Option<String>,
+    pub proxy_url: Option<String>,
 }
 
 pub struct SyncMetaPatch {
@@ -190,6 +258,8 @@ pub struct SyncMetaPatch {
     pub username: Option<String>,
     pub webdav_remote_dir: Option<String>,
     pub webdav_last_etag: Option<Option<String>>,
+    pub gist_id: Option<Option<String>>,
+    pub proxy_url: Option<Option<String>>,
     pub last_server_seq: Option<i64>,
     pub last_synced_at: Option<Option<i64>>,
     pub auto_sync_on_unlock: Option<bool>,
@@ -205,6 +275,8 @@ impl Default for SyncMetaPatch {
             username: None,
             webdav_remote_dir: None,
             webdav_last_etag: None,
+            gist_id: None,
+            proxy_url: None,
             last_server_seq: None,
             last_synced_at: None,
             auto_sync_on_unlock: None,
@@ -392,6 +464,7 @@ impl VaultService {
                     sync_provider: None,
                     sync_username: None,
                     sync_target: None,
+                    sync_target_count: None,
                 };
                 entry.apply_sync_meta(&meta.sync);
 
@@ -599,10 +672,13 @@ impl VaultService {
                 username: String::new(),
                 webdav_remote_dir: None,
                 webdav_last_etag: None,
+                gist_id: None,
+                proxy_url: None,
                 last_server_seq: 0,
                 last_synced_at: None,
                 auto_sync_on_unlock: Some(true),
                 auto_push_on_change: Some(true),
+                targets: Vec::new(),
             },
         };
 
@@ -671,6 +747,7 @@ impl VaultService {
                 sync_provider: None,
                 sync_username: None,
                 sync_target: None,
+                sync_target_count: None,
             };
             reg.accounts.push(entry);
             reg.active_account_id = Some(account_id);
@@ -1572,6 +1649,12 @@ impl VaultService {
             if let Some(v) = patch.webdav_last_etag {
                 m.sync.webdav_last_etag = v;
             }
+            if let Some(v) = patch.gist_id {
+                m.sync.gist_id = v;
+            }
+            if let Some(v) = patch.proxy_url {
+                m.sync.proxy_url = v;
+            }
             if let Some(v) = patch.last_server_seq {
                 m.sync.last_server_seq = v;
             }
@@ -1654,15 +1737,32 @@ impl VaultService {
             key_check: params.key_check,
             sync: SyncConfigMeta {
                 enabled: true,
-                provider: Some(params.provider),
-                server_url: params.server_url,
-                username: params.username,
-                webdav_remote_dir: params.webdav_remote_dir,
+                provider: Some(params.provider.clone()),
+                server_url: params.server_url.clone(),
+                username: params.username.clone(),
+                webdav_remote_dir: params.webdav_remote_dir.clone(),
                 webdav_last_etag: None,
+                gist_id: params.gist_id.clone(),
+                proxy_url: params.proxy_url.clone(),
                 last_server_seq: 0,
                 last_synced_at: None,
                 auto_sync_on_unlock: Some(true),
                 auto_push_on_change: Some(true),
+                targets: vec![SyncTargetMeta {
+                    id: params.target_id,
+                    name: params.target_name,
+                    enabled: true,
+                    provider: params.provider,
+                    server_url: params.server_url,
+                    username: params.username,
+                    webdav_remote_dir: params.webdav_remote_dir,
+                    last_etag: None,
+                    gist_id: params.gist_id,
+                    proxy_url: params.proxy_url,
+                    last_server_seq: 0,
+                    last_synced_digest: None,
+                    last_synced_at: None,
+                }],
             },
         };
 
@@ -1690,6 +1790,7 @@ impl VaultService {
                 sync_provider: None,
                 sync_username: None,
                 sync_target: None,
+                sync_target_count: None,
             };
             entry.apply_sync_meta(&meta.sync);
             reg.accounts.push(entry);
@@ -2050,42 +2151,261 @@ impl VaultService {
         })
     }
 
-    pub async fn mark_snapshot_uploaded(
+    // --- Multi-Target Redundant Sync Helpers ---
+
+    pub async fn compute_envelopes_digest(&self) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+
+        let guard = self.inner.read().await;
+        if guard.master_key.is_none() {
+            return Err("保险库处于锁定状态，请先解锁".to_string());
+        }
+
+        let mut keys: Vec<&String> = guard.envelopes.keys().collect();
+        keys.sort();
+
+        let mut hasher = Sha256::new();
+        for key in keys {
+            if let Some(env) = guard.envelopes.get(key) {
+                hasher.update(key.as_bytes());
+                hasher.update(b"|");
+                hasher.update(if env.is_deleted { b"1" } else { b"0" });
+                hasher.update(b"|");
+                hasher.update(env.client_updated_at.to_le_bytes());
+                hasher.update(b"|");
+                hasher.update(env.ciphertext.as_bytes());
+                hasher.update(b"\n");
+            }
+        }
+        let digest = hasher.finalize();
+        let mut hex = String::with_capacity(digest.len() * 2);
+        for b in digest {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        Ok(hex)
+    }
+
+    pub async fn upsert_sync_target(&self, target: SyncTargetMeta) -> Result<VaultMeta, String> {
+        let meta_path = self.active_meta_path().await;
+        let (meta, maybe_reg) = {
+            let mut guard = self.inner.write().await;
+            if guard.meta.is_none() {
+                let disk_meta = read_json_file::<VaultMeta>(&meta_path)
+                    .await?
+                    .ok_or_else(|| "本地保险库尚未初始化".to_string())?;
+                guard.meta = Some(disk_meta);
+            }
+            let m = guard.meta.as_mut().unwrap();
+            if m.sync.targets.is_empty() {
+                m.sync.targets = m.sync.effective_targets();
+            }
+            if let Some(existing) = m.sync.targets.iter_mut().find(|t| t.id == target.id) {
+                *existing = target;
+            } else {
+                m.sync.targets.push(target);
+            }
+            m.sync.sync_summary_from_targets();
+            let cloned_meta = m.clone();
+
+            let mut reg_to_persist = None;
+            if let Some(ref mut reg) = guard.registry {
+                if let Some(ref aid) = reg.active_account_id {
+                    if let Some(entry) = reg.accounts.iter_mut().find(|a| &a.id == aid) {
+                        entry.apply_sync_meta(&cloned_meta.sync);
+                        reg_to_persist = Some(reg.clone());
+                    }
+                }
+            }
+            (cloned_meta, reg_to_persist)
+        };
+
+        atomic_write_json(&meta_path, &meta).await?;
+        if let Some(reg) = maybe_reg {
+            let _ = atomic_write_json(&self.registry_path(), &reg).await;
+        }
+        Ok(meta)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_sync_target_cursor(
         &self,
-        revision: i64,
-        etag: Option<String>,
+        target_id: &str,
+        last_server_seq: i64,
+        last_etag: Option<String>,
+        last_synced_digest: Option<String>,
+        synced_at: i64,
+        gist_id_patch: Option<String>,
+        server_url_patch: Option<String>,
     ) -> Result<(), String> {
-        let snapshot_envelopes = {
+        let meta_path = self.active_meta_path().await;
+        let identity_changed = gist_id_patch.is_some() || server_url_patch.is_some();
+
+        let (meta, maybe_reg) = {
+            let mut guard = self.inner.write().await;
+            if guard.meta.is_none() {
+                let disk_meta = read_json_file::<VaultMeta>(&meta_path)
+                    .await?
+                    .ok_or_else(|| "本地保险库尚未初始化".to_string())?;
+                guard.meta = Some(disk_meta);
+            }
+            let m = guard.meta.as_mut().unwrap();
+            if m.sync.targets.is_empty() {
+                m.sync.targets = m.sync.effective_targets();
+            }
+            if let Some(target) = m.sync.targets.iter_mut().find(|t| t.id == target_id) {
+                target.last_server_seq = last_server_seq;
+                target.last_etag = last_etag;
+                target.last_synced_digest = last_synced_digest;
+                target.last_synced_at = Some(synced_at);
+                if let Some(gid) = gist_id_patch {
+                    target.gist_id = Some(gid);
+                    target.name =
+                        default_target_name(&target.provider, &target.server_url, &target.username);
+                }
+                if let Some(url) = server_url_patch {
+                    target.server_url = url;
+                }
+            }
+            m.sync.sync_summary_from_targets();
+            let cloned_meta = m.clone();
+
+            let mut reg_to_persist = None;
+            if identity_changed {
+                if let Some(ref mut reg) = guard.registry {
+                    if let Some(ref aid) = reg.active_account_id {
+                        if let Some(entry) = reg.accounts.iter_mut().find(|a| &a.id == aid) {
+                            entry.apply_sync_meta(&cloned_meta.sync);
+                            reg_to_persist = Some(reg.clone());
+                        }
+                    }
+                }
+            }
+            (cloned_meta, reg_to_persist)
+        };
+
+        atomic_write_json(&meta_path, &meta).await?;
+        if let Some(reg) = maybe_reg {
+            let _ = atomic_write_json(&self.registry_path(), &reg).await;
+        }
+        Ok(())
+    }
+
+    pub async fn set_sync_target_enabled(
+        &self,
+        target_id: &str,
+        enabled: bool,
+    ) -> Result<VaultMeta, String> {
+        let meta_path = self.active_meta_path().await;
+        let (meta, maybe_reg) = {
+            let mut guard = self.inner.write().await;
+            if guard.meta.is_none() {
+                let disk_meta = read_json_file::<VaultMeta>(&meta_path)
+                    .await?
+                    .ok_or_else(|| "本地保险库尚未初始化".to_string())?;
+                guard.meta = Some(disk_meta);
+            }
+            let m = guard.meta.as_mut().unwrap();
+            if m.sync.targets.is_empty() {
+                m.sync.targets = m.sync.effective_targets();
+            }
+            let Some(target) = m.sync.targets.iter_mut().find(|t| t.id == target_id) else {
+                return Err("未找到指定的同步节点".to_string());
+            };
+            target.enabled = enabled;
+            m.sync.sync_summary_from_targets();
+            let cloned_meta = m.clone();
+
+            let mut reg_to_persist = None;
+            if let Some(ref mut reg) = guard.registry {
+                if let Some(ref aid) = reg.active_account_id {
+                    if let Some(entry) = reg.accounts.iter_mut().find(|a| &a.id == aid) {
+                        entry.apply_sync_meta(&cloned_meta.sync);
+                        reg_to_persist = Some(reg.clone());
+                    }
+                }
+            }
+            (cloned_meta, reg_to_persist)
+        };
+
+        atomic_write_json(&meta_path, &meta).await?;
+        if let Some(reg) = maybe_reg {
+            let _ = atomic_write_json(&self.registry_path(), &reg).await;
+        }
+        Ok(meta)
+    }
+
+    pub async fn remove_sync_target(&self, target_id: &str) -> Result<VaultMeta, String> {
+        let meta_path = self.active_meta_path().await;
+        let (meta, maybe_reg) = {
+            let mut guard = self.inner.write().await;
+            if guard.meta.is_none() {
+                let disk_meta = read_json_file::<VaultMeta>(&meta_path)
+                    .await?
+                    .ok_or_else(|| "本地保险库尚未初始化".to_string())?;
+                guard.meta = Some(disk_meta);
+            }
+            let m = guard.meta.as_mut().unwrap();
+            if m.sync.targets.is_empty() {
+                m.sync.targets = m.sync.effective_targets();
+            }
+            m.sync.targets.retain(|t| t.id != target_id);
+            m.sync.sync_summary_from_targets();
+            let cloned_meta = m.clone();
+
+            let mut reg_to_persist = None;
+            if let Some(ref mut reg) = guard.registry {
+                if let Some(ref aid) = reg.active_account_id {
+                    if let Some(entry) = reg.accounts.iter_mut().find(|a| &a.id == aid) {
+                        entry.apply_sync_meta(&cloned_meta.sync);
+                        reg_to_persist = Some(reg.clone());
+                    }
+                }
+            }
+            (cloned_meta, reg_to_persist)
+        };
+
+        atomic_write_json(&meta_path, &meta).await?;
+        if let Some(reg) = maybe_reg {
+            let _ = atomic_write_json(&self.registry_path(), &reg).await;
+        }
+        Ok(meta)
+    }
+
+    pub async fn clear_all_dirty_flags(&self, revision_hint: i64) -> Result<(), String> {
+        let maybe_persist = {
             let mut guard = self.inner.write().await;
             if guard.master_key.is_none() {
                 return Err("保险库处于锁定状态，请先解锁".to_string());
             }
+            let mut changed = false;
             for env in guard.envelopes.values_mut() {
                 if env.dirty != Some(false) {
                     env.dirty = Some(false);
-                    env.server_seq = Some(revision);
+                    if env.server_seq.is_none() {
+                        env.server_seq = Some(revision_hint);
+                    }
+                    changed = true;
                 }
             }
-            guard.envelopes.clone()
+            if changed {
+                Some(guard.envelopes.clone())
+            } else {
+                None
+            }
         };
 
-        self.persist_envelopes(&snapshot_envelopes).await?;
-        self.update_sync_meta(SyncMetaPatch {
-            last_server_seq: Some(revision),
-            webdav_last_etag: Some(etag),
-            last_synced_at: Some(Some(now_ms())),
-            ..Default::default()
-        })
-        .await?;
+        if let Some(envelopes) = maybe_persist {
+            self.persist_envelopes(&envelopes).await?;
+        }
         Ok(())
     }
 
-    pub async fn apply_remote_envelopes(
+    pub async fn apply_remote_envelopes_only(
         &self,
         remote_envelopes: &[EncryptedEnvelope],
-        latest_seq: i64,
     ) -> Result<(usize, usize), String> {
-        let (applied_count, conflict_count, maybe_persist, current_seq) = {
+        let (applied_count, conflict_count, maybe_persist) = {
             let mut guard = self.inner.write().await;
             let key = guard
                 .master_key
@@ -2115,65 +2435,132 @@ impl VaultService {
                 changed = true;
             }
 
-            let cur_seq = guard
-                .meta
-                .as_ref()
-                .map(|m| m.sync.last_server_seq)
-                .unwrap_or(0);
             let persist = if changed {
                 Some(guard.envelopes.clone())
             } else {
                 None
             };
-            (applied_count, conflict_count, persist, cur_seq)
+            (applied_count, conflict_count, persist)
         };
 
         if let Some(envelopes) = maybe_persist {
             self.persist_envelopes(&envelopes).await?;
         }
-
-        self.update_sync_meta(SyncMetaPatch {
-            last_server_seq: Some(current_seq.max(latest_seq)),
-            last_synced_at: Some(Some(now_ms())),
-            ..Default::default()
-        })
-        .await?;
-
         Ok((applied_count, conflict_count))
     }
 
-    pub async fn mark_envelopes_accepted(
+    pub async fn mark_envelopes_accepted_only(
         &self,
         accepted: &[SyncPushAcceptedItem],
-        accepted_seq: i64,
     ) -> Result<(), String> {
-        let (snapshot_envelopes, current_seq) = {
+        let maybe_persist = {
             let mut guard = self.inner.write().await;
             if guard.master_key.is_none() {
                 return Err("保险库处于锁定状态，请先解锁".to_string());
             }
+            let mut changed = false;
             for item in accepted {
                 if let Some(env) = guard.envelopes.get_mut(&item.item_id) {
                     env.dirty = Some(false);
                     env.server_seq = Some(item.server_seq);
+                    changed = true;
                 }
             }
-            let cur_seq = guard
-                .meta
-                .as_ref()
-                .map(|m| m.sync.last_server_seq)
-                .unwrap_or(0);
-            (guard.envelopes.clone(), cur_seq)
+            if changed {
+                Some(guard.envelopes.clone())
+            } else {
+                None
+            }
         };
 
-        self.persist_envelopes(&snapshot_envelopes).await?;
-        self.update_sync_meta(SyncMetaPatch {
-            last_server_seq: Some(current_seq.max(accepted_seq)),
-            last_synced_at: Some(Some(now_ms())),
-            ..Default::default()
-        })
-        .await?;
+        if let Some(envelopes) = maybe_persist {
+            self.persist_envelopes(&envelopes).await?;
+        }
         Ok(())
+    }
+
+    pub async fn import_and_reencrypt_foreign_bundle(
+        &self,
+        remote_master_password: String,
+        remote_bundle: &WebDavVaultBundle,
+    ) -> Result<usize, String> {
+        let mut foreign_key =
+            derive_master_key(remote_master_password, remote_bundle.kdf.clone()).await?;
+        if !verify_key_check(&foreign_key, &remote_bundle.key_check) {
+            foreign_key.zeroize();
+            return Err("输入的云端主密码不正确，无法解密并合并该冗余节点备份".to_string());
+        }
+
+        let import_res = {
+            let mut guard = self.inner.write().await;
+            let Some(local_key) = guard.master_key else {
+                foreign_key.zeroize();
+                return Err("保险库处于锁定状态，请先解锁".to_string());
+            };
+
+            let mut imported_count = 0usize;
+            for (item_id, remote) in &remote_bundle.items {
+                if let Some(local_env) = guard.envelopes.get(item_id) {
+                    if local_env.client_updated_at >= remote.client_updated_at {
+                        continue;
+                    }
+                }
+
+                let meta_in = EnvelopeMetaInput {
+                    is_deleted: remote.is_deleted,
+                    client_updated_at: remote.client_updated_at,
+                    dirty: Some(true),
+                    server_seq: None,
+                };
+
+                match remote.item_type.as_str() {
+                    "group" => {
+                        let g: HostGroup = decrypt_vault_item(&foreign_key, remote)?;
+                        let env = encrypt_vault_item(&local_key, "group", &g.id, &g, meta_in)?;
+                        guard.groups.insert(g.id.clone(), g);
+                        guard.envelopes.insert(item_id.clone(), env);
+                        imported_count += 1;
+                    }
+                    "host" => {
+                        let h: HostConfig = decrypt_vault_item(&foreign_key, remote)?;
+                        let env = encrypt_vault_item(&local_key, "host", &h.id, &h, meta_in)?;
+                        guard.hosts.insert(h.id.clone(), h);
+                        guard.envelopes.insert(item_id.clone(), env);
+                        imported_count += 1;
+                    }
+                    "snippet" => {
+                        let s: Snippet = decrypt_vault_item(&foreign_key, remote)?;
+                        let env = encrypt_vault_item(&local_key, "snippet", &s.id, &s, meta_in)?;
+                        guard.snippets.insert(s.id.clone(), s);
+                        guard.envelopes.insert(item_id.clone(), env);
+                        imported_count += 1;
+                    }
+                    "preferences" => {
+                        let p: UserPreferences = decrypt_vault_item(&foreign_key, remote)?;
+                        let env =
+                            encrypt_vault_item(&local_key, "preferences", &p.id, &p, meta_in)?;
+                        guard.preferences = Some(p);
+                        guard.envelopes.insert(item_id.clone(), env);
+                        imported_count += 1;
+                    }
+                    _ => {}
+                }
+            }
+
+            let persist = if imported_count > 0 {
+                Some(guard.envelopes.clone())
+            } else {
+                None
+            };
+            (imported_count, persist)
+        };
+
+        foreign_key.zeroize();
+        let (imported_count, maybe_persist) = import_res;
+        if let Some(envelopes) = maybe_persist {
+            self.persist_envelopes(&envelopes).await?;
+        }
+        Ok(imported_count)
     }
 }
 
@@ -2289,6 +2676,10 @@ mod tests {
                 server_url: "https://dav.example.com/dav/".to_string(),
                 username: "cloud_user_b".to_string(),
                 webdav_remote_dir: Some("/XiZiTerm".to_string()),
+                gist_id: None,
+                proxy_url: None,
+                target_id: "target-b-webdav".to_string(),
+                target_name: "WebDAV (cloud_user_b)".to_string(),
             })
             .await
             .unwrap();
@@ -2359,10 +2750,13 @@ mod tests {
                 username: "legacy_ops".to_string(),
                 webdav_remote_dir: Some("/XiZiTerm".to_string()),
                 webdav_last_etag: None,
+                gist_id: None,
+                proxy_url: None,
                 last_server_seq: 3,
                 last_synced_at: Some(now),
                 auto_sync_on_unlock: Some(true),
                 auto_push_on_change: Some(true),
+                targets: Vec::new(),
             },
         };
         atomic_write_json(&legacy_dir.join("vault.meta.json"), &meta)
